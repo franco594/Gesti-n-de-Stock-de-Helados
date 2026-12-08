@@ -3572,3 +3572,61 @@ def api_config_precios(request):
         return JsonResponse({'success': True, 'message': 'Configuración guardada correctamente'})
 
     return JsonResponse({'error': 'Método no permitido'}, status=405)
+
+
+def api_precios_bocas(request):
+    """GET: lista todas las bocas con su precio_por_kilo.
+    POST: actualiza o limpia el precio de una boca específica.
+    """
+    if request.method == 'GET':
+        bocas = list(
+            BocaSalida.objects.order_by('nombre').values('id', 'nombre', 'precio_por_kilo')
+        )
+        return JsonResponse({'bocas': bocas})
+
+    if request.method == 'POST':
+        try:
+            data = json.loads(request.body or '{}')
+        except json.JSONDecodeError:
+            return JsonResponse({'error': 'JSON inválido'}, status=400)
+
+        from decimal import Decimal, InvalidOperation
+
+        items = data.get('bocas', [])
+        if not isinstance(items, list) or len(items) == 0:
+            return JsonResponse({'error': 'Se requiere una lista de bocas'}, status=400)
+
+        actualizadas = []
+        for item in items:
+            nombre = item.get('nombre', '').strip()
+            precio_raw = item.get('precio', None)
+
+            if not nombre:
+                return JsonResponse({'error': 'Cada boca debe tener nombre'}, status=400)
+
+            try:
+                boca = BocaSalida.objects.get(nombre=nombre)
+            except BocaSalida.DoesNotExist:
+                return JsonResponse({'error': f'Boca no encontrada: {nombre}'}, status=404)
+
+            if precio_raw is None or str(precio_raw).strip() == '':
+                boca.precio_por_kilo = None
+            else:
+                try:
+                    valor = Decimal(str(precio_raw))
+                    if valor <= 0:
+                        return JsonResponse({'error': f'Precio inválido para {nombre}'}, status=400)
+                    boca.precio_por_kilo = valor
+                except InvalidOperation:
+                    return JsonResponse({'error': f'Precio inválido para {nombre}'}, status=400)
+
+            boca.save(update_fields=['precio_por_kilo'])
+            actualizadas.append({
+                'id': boca.pk,
+                'nombre': boca.nombre,
+                'precio_por_kilo': str(boca.precio_por_kilo) if boca.precio_por_kilo is not None else None,
+            })
+
+        return JsonResponse({'success': True, 'actualizadas': actualizadas})
+
+    return JsonResponse({'error': 'Método no permitido'}, status=405)

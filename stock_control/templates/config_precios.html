@@ -60,6 +60,86 @@
             border-color: #1e40af;
             box-shadow: 0 0 0 2px rgba(30,64,175,.15);
         }
+        .card-subtitle {
+            font-size: .82rem;
+            color: #64748b;
+            margin: 2px 0 0;
+            font-weight: 400;
+        }
+        .bocas-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: .9rem;
+        }
+        .bocas-table th {
+            text-align: left;
+            padding: 8px 12px;
+            font-size: .75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .05em;
+            color: #64748b;
+            border-bottom: 2px solid #e2e8f0;
+            background: #f8fafc;
+        }
+        .bocas-table td {
+            padding: 10px 12px;
+            border-bottom: 1px solid #f1f5f9;
+            vertical-align: middle;
+        }
+        .bocas-table tr:last-child td { border-bottom: none; }
+        .bocas-table tr:hover td { background: #f8fafc; }
+        .boca-nombre { font-weight: 600; color: #1e293b; }
+        .boca-precio-wrap {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .boca-precio-wrap span { font-weight: 600; color: #374151; }
+        .boca-precio-input {
+            width: 130px;
+            padding: 6px 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            font-size: .9rem;
+            font-family: inherit;
+            text-align: right;
+            background: white;
+        }
+        .boca-precio-input:focus {
+            outline: none;
+            border-color: #1e40af;
+            box-shadow: 0 0 0 2px rgba(30,64,175,.15);
+        }
+        .boca-precio-input::placeholder { color: #94a3b8; }
+        .btn-boca-save {
+            padding: 5px 14px;
+            background: #1e40af;
+            color: white;
+            border: none;
+            border-radius: 7px;
+            font-size: .82rem;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
+            transition: background .15s;
+        }
+        .btn-boca-save:hover { background: #1e3a8a; }
+        .btn-boca-save:disabled { background: #94a3b8; cursor: not-allowed; }
+        .boca-badge-cat {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: .72rem;
+            font-weight: 600;
+            background: #e2e8f0;
+            color: #475569;
+            letter-spacing: .02em;
+        }
+        .boca-badge-custom {
+            background: #dbeafe;
+            color: #1e40af;
+        }
     </style>
 </head>
 <body>
@@ -68,14 +148,12 @@
     {% include "_nav.html" with page_title="⚙️ Configuración de Precios" page_subtitle="Precios por kg usados en tickets y valor de inventario" active_page="config_precios" %}
 
     <main class="dashboard-main">
+
+        <!-- Precios por categoría -->
         <section class="movements-section card">
             <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
-                <h2>Precios por kilogramo</h2>
-                <button onclick="guardarPrecios()"
-                        style="padding:8px 20px;background:#1e40af;color:white;border:none;border-radius:8px;
-                               font-size:.9rem;font-weight:600;cursor:pointer;">
-                    💾 Guardar
-                </button>
+                <h2>Precios por categoría</h2>
+                <button class="btn btn-primary" onclick="guardarPrecios()">Guardar</button>
             </div>
 
             <div class="precio-grid" id="precioGrid">
@@ -101,6 +179,23 @@
                 </div>
             </div>
         </section>
+
+        <!-- Precios por boca de salida -->
+        <section class="movements-section card" style="margin-top:20px;">
+            <div class="card-header">
+                <div>
+                    <h2>Precios por boca de salida</h2>
+                    <p class="card-subtitle">Si una boca tiene precio asignado, se usa para todos sus productos en el ticket. Si no, se aplica la categoría.</p>
+                </div>
+            </div>
+
+            <div id="bocasContainer" style="padding:0 20px 20px;">
+                <div class="skeleton" style="height:14px;border-radius:4px;width:40%;margin-bottom:10px;"></div>
+                <div class="skeleton" style="height:14px;border-radius:4px;width:55%;margin-bottom:10px;"></div>
+                <div class="skeleton" style="height:14px;border-radius:4px;width:35%;"></div>
+            </div>
+        </section>
+
     </main>
 </div>
 
@@ -176,6 +271,108 @@
     }
 
     cargarPrecios();
+    cargarBocas();
+
+    // ─── Bocas de salida ──────────────────────────────────────────────────────
+
+    async function cargarBocas() {
+        const r = await fetch('/api/precios_bocas/');
+        const data = await r.json();
+        const bocas = data.bocas || [];
+        const container = document.getElementById('bocasContainer');
+        if (!container) return;
+
+        if (bocas.length === 0) {
+            container.innerHTML = '<p style="color:#94a3b8;font-size:.88rem;padding:10px 0;">No hay bocas de salida registradas.</p>';
+            return;
+        }
+
+        const filas = bocas.map(b => {
+            const tieneCustom = b.precio_por_kilo !== null && b.precio_por_kilo !== undefined;
+            const badge = tieneCustom
+                ? `<span class="boca-badge-custom boca-badge">Precio propio</span>`
+                : `<span class="boca-badge-cat boca-badge">Por categoría</span>`;
+            const val = tieneCustom ? parseFloat(b.precio_por_kilo).toFixed(0) : '';
+            return `
+            <tr>
+                <td class="boca-nombre">${escHtml(b.nombre)}</td>
+                <td>${badge}</td>
+                <td>
+                    <div class="boca-precio-wrap">
+                        <span>$</span>
+                        <input class="boca-precio-input"
+                               type="number" min="0" step="100"
+                               placeholder="Sin asignar"
+                               value="${escHtml(val)}"
+                               data-id="${b.id}"
+                               data-original="${escHtml(val)}">
+                        <span style="color:#94a3b8;font-size:.82rem;">/kg</span>
+                        <button class="btn-boca-save" onclick="guardarBoca(this)">Guardar</button>
+                    </div>
+                </td>
+            </tr>`;
+        }).join('');
+
+        container.innerHTML = `
+            <table class="bocas-table">
+                <thead>
+                    <tr>
+                        <th>Boca de salida</th>
+                        <th>Modalidad</th>
+                        <th>Precio / kg</th>
+                    </tr>
+                </thead>
+                <tbody>${filas}</tbody>
+            </table>`;
+    }
+
+    async function guardarBoca(btn) {
+        const wrap = btn.closest('.boca-precio-wrap');
+        const input = wrap.querySelector('.boca-precio-input');
+        const bocaId = input.dataset.id;
+        const rawVal = input.value.trim();
+
+        btn.disabled = true;
+        btn.textContent = '...';
+
+        const bocaNombre = btn.closest('tr').querySelector('.boca-nombre').textContent.trim();
+        const payload = { bocas: [{ nombre: bocaNombre, precio: rawVal }] };
+        try {
+            const r = await fetch('/api/precios_bocas/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+                body: JSON.stringify(payload),
+            });
+            const data = await r.json();
+            if (data.success) {
+                input.dataset.original = rawVal;
+                toast('Precio guardado para ' + bocaNombre);
+                // actualizar badge en la misma fila
+                const row = btn.closest('tr');
+                const badgeCell = row.querySelector('.boca-badge');
+                if (badgeCell) {
+                    if (rawVal === '') {
+                        badgeCell.className = 'boca-badge-cat boca-badge';
+                        badgeCell.textContent = 'Por categoría';
+                    } else {
+                        badgeCell.className = 'boca-badge-custom boca-badge';
+                        badgeCell.textContent = 'Precio propio';
+                    }
+                }
+            } else {
+                toast(data.error || 'Error al guardar', true);
+            }
+        } catch (e) {
+            toast('Error de red', true);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Guardar';
+        }
+    }
+
+    function escHtml(str) {
+        return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
 </script>
 </body>
 </html>

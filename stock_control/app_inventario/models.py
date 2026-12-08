@@ -51,7 +51,16 @@ class StockBalde(models.Model):
 
 class BocaSalida(models.Model):
     nombre = models.CharField(max_length=100, unique=True, db_index=True)
-    
+    precio_por_kilo = models.DecimalField(
+        max_digits=8, decimal_places=2,
+        null=True, blank=True,
+        verbose_name='Precio por kg',
+        help_text=(
+            "Precio especial por kg para esta boca de salida. "
+            "Si no se establece, se usan los precios por categoría del sistema."
+        ),
+    )
+
     class Meta:
         db_table = 'app_inventario_bocasalida'
         ordering = ['nombre']

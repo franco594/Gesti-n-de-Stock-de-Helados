@@ -14,6 +14,7 @@ Convención: tests que detectan un bug existente llevan el prefijo
 
 import json
 import os
+from decimal import Decimal
 from unittest.mock import patch
 from django.db import transaction
 from django.test import TestCase, TransactionTestCase, Client
@@ -3337,3 +3338,100 @@ class TestProcesarCodigoFlagSinStock(TestCase):
             data.get("sin_stock"),
             "Con 2 baldes disponibles el segundo escaneo no debe ser sin_stock",
         )
+
+
+# ─── C-18: Precio por boca de salida ─────────────────────────────────────────
+
+class TestPrecioPorBoca(TestCase):
+    """
+    C-18: precio_para_boca() en printing.py debe usar el precio asignado a la
+    boca de salida cuando está configurado, y caer al sistema de categorías
+    cuando no lo está.
+
+    La API /api/precios_bocas/ debe permitir leer y escribir precios por boca.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.boca_con_precio = BocaSalida.objects.create(
+            nombre="Jaguel", precio_por_kilo=Decimal("12000.00")
+        )
+        self.boca_sin_precio = BocaSalida.objects.create(
+            nombre="Portofino"
+        )
+
+    # ── precio_para_boca ──────────────────────────────────────────────────────
+
+    def test_usa_precio_de_boca_cuando_esta_configurado(self):
+        """Si la boca tiene precio_por_kilo, se usa ese precio sin importar categoría."""
+        from app_inventario.services.printing import precio_para_boca
+        # VAINILLA es cat1 (precio_cat1 = 12500 por defecto)
+        resultado = precio_para_boca(self.boca_con_precio, "VAINILLA", "001")
+        self.assertEqual(resultado, Decimal("12000.00"),
+            "Debe usar el precio de la boca, no el de la categoría")
+
+    def test_boca_precio_ignora_categoria(self):
+        """El precio de boca se aplica igual para cat3 que para cat1."""
+        from app_inventario.services.printing import precio_para_boca
+        # PISTACHO es cat3 (precio más alto), pero la boca tiene precio plano
+        resultado = precio_para_boca(self.boca_con_precio, "PISTACHO", "066")
+        self.assertEqual(resultado, Decimal("12000.00"),
+            "El precio de boca debe aplicarse a cualquier categoría")
+
+    def test_sin_precio_en_boca_cae_a_categorias(self):
+        """Sin precio_por_kilo en la boca, se delega a costo_por_kilo."""
+        from app_inventario.services.printing import precio_para_boca, _get_precios
+        precios = _get_precios()
+        resultado = precio_para_boca(self.boca_sin_precio, "VAINILLA", "001")
+        # VAINILLA es cat1
+        self.assertEqual(resultado, precios["precio_cat1"],
+            "Sin precio de boca debe usar el precio de categoría")
+
+    def test_boca_none_cae_a_categorias(self):
+        """Con boca=None (retiro sin destino definido), cae a costo_por_kilo."""
+        from app_inventario.services.printing import precio_para_boca, _get_precios
+        precios = _get_precios()
+        resultado = precio_para_boca(None, "VAINILLA", "001")
+        self.assertEqual(resultado, precios["precio_cat1"],
+            "Con boca None debe usar el precio de categoría")
+
+    # ── API GET /api/precios_bocas/ ───────────────────────────────────────────
+
+    def test_api_get_devuelve_todas_las_bocas(self):
+        """GET /api/precios_bocas/ devuelve todas las bocas con su precio."""
+        resp = self.client.get("/api/precios_bocas/")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        bocas = {b["nombre"]: b for b in data["bocas"]}
+        self.assertIn("Jaguel", bocas)
+        self.assertIn("Portofino", bocas)
+        self.assertEqual(bocas["Jaguel"]["precio_por_kilo"], "12000.00")
+        self.assertIsNone(bocas["Portofino"]["precio_por_kilo"])
+
+    # ── API POST /api/precios_bocas/ ──────────────────────────────────────────
+
+    def test_api_post_guarda_precio(self):
+        """POST /api/precios_bocas/ actualiza el precio de una boca."""
+        resp = post_json(self.client, "/api/precios_bocas/", {
+            "bocas": [{"nombre": "Portofino", "precio": "14500"}]
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.boca_sin_precio.refresh_from_db()
+        self.assertEqual(self.boca_sin_precio.precio_por_kilo, Decimal("14500.00"))
+
+    def test_api_post_limpia_precio(self):
+        """POST con precio vacío limpia el override → vuelve a categorías."""
+        resp = post_json(self.client, "/api/precios_bocas/", {
+            "bocas": [{"nombre": "Jaguel", "precio": ""}]
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.boca_con_precio.refresh_from_db()
+        self.assertIsNone(self.boca_con_precio.precio_por_kilo,
+            "precio vacío debe limpiar el override")
+
+    def test_api_post_boca_inexistente_devuelve_error(self):
+        """POST con nombre de boca que no existe devuelve 404."""
+        resp = post_json(self.client, "/api/precios_bocas/", {
+            "bocas": [{"nombre": "NoExiste", "precio": "10000"}]
+        })
+        self.assertEqual(resp.status_code, 404)

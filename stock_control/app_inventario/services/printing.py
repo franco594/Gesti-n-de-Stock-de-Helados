@@ -121,6 +121,17 @@ def costo_por_kilo(nombre_producto: str, plu: str, precios: dict = None) -> Deci
     return precios['precio_cat1']
 
 
+def precio_para_boca(boca, nombre_producto: str, plu: str, precios: dict = None) -> Decimal:
+    """Devuelve el precio/kg a aplicar para una boca de salida.
+
+    Si la boca tiene `precio_por_kilo` configurado, lo usa para todos los
+    productos. Si no (o si boca es None), cae al sistema de categorías.
+    """
+    if boca is not None and boca.precio_por_kilo is not None:
+        return Decimal(str(boca.precio_por_kilo))
+    return costo_por_kilo(nombre_producto, plu, precios)
+
+
 # ==========================
 # COMPROBANTE DE MOVIMIENTO
 # ==========================
@@ -204,7 +215,7 @@ def print_grupo_movimiento(grupo_id: int, copias: int = 1):
                 nombre = (item.producto.nombre or "")
                 plu = (item.producto.plu or "")
                 kg = Decimal(str(item.peso or 0))
-                precio = costo_por_kilo(nombre, plu, precios)
+                precio = precio_para_boca(g.destino, nombre, plu, precios)
                 costo = (kg * precio).quantize(Decimal("0.01"))
                 total_costo += costo
                 p.textln(
