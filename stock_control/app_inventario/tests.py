@@ -14,14 +14,16 @@ Convención: tests que detectan un bug existente llevan el prefijo
 
 import json
 import os
+from datetime import date as _date, datetime
 from decimal import Decimal
 from unittest.mock import patch
 from django.db import transaction
 from django.test import TestCase, TransactionTestCase, Client
 from django.utils import timezone
+import pytz
 
 from app_inventario.models import (
-    BocaSalida, ProductoFijo, RegistroMovimiento,
+    BocaSalida, ConciliacionBoca, ProductoFijo, RegistroMovimiento,
     GrupoMovimiento, StockBalde, OperacionIdempotente,
 )
 
@@ -3435,3 +3437,203 @@ class TestPrecioPorBoca(TestCase):
             "bocas": [{"nombre": "NoExiste", "precio": "10000"}]
         })
         self.assertEqual(resp.status_code, 404)
+
+
+# ─── C-19: Conciliación mensual de kilos por boca ────────────────────────────
+
+_UTC = pytz.utc
+
+def _rm(prod, tipo, peso, boca_salida="", origen="", grupo_id=1, mes=None):
+    """Crea un RegistroMovimiento y ajusta su timestamp al mes indicado (YYYY-MM tuple)."""
+    rm = RegistroMovimiento.objects.create(
+        grupo_id=grupo_id,
+        producto=prod,
+        peso=Decimal(str(peso)),
+        tipo=tipo,
+        boca_salida=boca_salida or None,
+        origen=origen or None,
+    )
+    if mes:
+        year, month = mes
+        ts = datetime(year, month, 15, 12, 0, 0, tzinfo=_UTC)
+        RegistroMovimiento.objects.filter(pk=rm.pk).update(timestamp=ts)
+    return rm
+
+
+class TestConciliacionMensual(TestCase):
+    """C-19: api_conciliacion_datos calcula correctamente kg por boca de salida."""
+
+    URL = "/api/conciliacion/"
+    MES = "2026-11"      # mes de prueba fijo
+    _MES = (2026, 11)
+
+    def setUp(self):
+        self.client = Client()
+        # Dos productos de helado (PLU 1-88)
+        self.helado  = crear_producto("001", "Vainilla")
+        self.helado2 = crear_producto("002", "Frutilla")
+        # Un producto de torta/barra (PLU 89-98)
+        self.torta = ProductoFijo.objects.create(plu="089", nombre="Torta Helada", stock_minimo=1, is_activo=True)
+        # Un producto gastronómico (PLU 100-199)
+        self.gastro = ProductoFijo.objects.create(plu="100", nombre="Paletón", stock_minimo=1, is_activo=True)
+        # Dos bocas de salida
+        self.boca_a = BocaSalida.objects.create(nombre="Jaguel")
+        self.boca_b = BocaSalida.objects.create(nombre="Portofino")
+
+    def _get(self, mes=None):
+        url = self.URL
+        if mes:
+            url += f"?mes={mes}"
+        return self.client.get(url)
+
+    def _fila(self, resp, nombre):
+        data = resp.json()
+        return next((b for b in data["bocas"] if b["boca_nombre"] == nombre), None)
+
+    # ── 1. Retiro aparece en kg_recibidos ────────────────────────────────────
+
+    def test_retiro_aparece_en_kg_recibidos(self):
+        """Un retiro (tipo=salida) suma en kg_recibidos de la boca correcta."""
+        _rm(self.helado, "salida", 8.500, boca_salida="Jaguel", mes=self._MES)
+
+        resp = self._get(self.MES)
+        self.assertEqual(resp.status_code, 200)
+        fila = self._fila(resp, "Jaguel")
+        self.assertIsNotNone(fila)
+        self.assertAlmostEqual(fila["kg_recibidos"], 8.5, places=3)
+        self.assertAlmostEqual(fila["kg_devueltos"], 0.0, places=3)
+        self.assertAlmostEqual(fila["kg_neto"],      8.5, places=3)
+
+    # ── 2. Devolución aparece en kg_devueltos ────────────────────────────────
+
+    def test_devolucion_aparece_en_kg_devueltos(self):
+        """Una devolución (tipo=devolucion, origen=boca) suma en kg_devueltos."""
+        _rm(self.helado, "devolucion", 3.200, origen="Jaguel", mes=self._MES)
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Jaguel")
+        self.assertIsNotNone(fila)
+        self.assertAlmostEqual(fila["kg_recibidos"], 0.0, places=3)
+        self.assertAlmostEqual(fila["kg_devueltos"], 3.2, places=3)
+        self.assertAlmostEqual(fila["kg_neto"],     -3.2, places=3)
+
+    # ── 3. kg_neto = recibidos - devueltos ───────────────────────────────────
+
+    def test_kg_neto_es_recibidos_menos_devueltos(self):
+        """kg_neto refleja correctamente la resta retiros − devoluciones."""
+        _rm(self.helado,  "salida",     10.000, boca_salida="Jaguel", mes=self._MES, grupo_id=1)
+        _rm(self.helado2, "devolucion",  3.000, origen="Jaguel",      mes=self._MES, grupo_id=2)
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Jaguel")
+        self.assertAlmostEqual(fila["kg_recibidos"], 10.0, places=3)
+        self.assertAlmostEqual(fila["kg_devueltos"],  3.0, places=3)
+        self.assertAlmostEqual(fila["kg_neto"],        7.0, places=3)
+
+    # ── 4. Boca sin movimientos aparece con ceros ────────────────────────────
+
+    def test_boca_sin_movimientos_aparece_con_ceros(self):
+        """Todas las bocas aparecen en el resultado aunque no tengan movimientos."""
+        _rm(self.helado, "salida", 5.0, boca_salida="Jaguel", mes=self._MES)
+
+        resp = self._get(self.MES)
+        fila_b = self._fila(resp, "Portofino")
+        self.assertIsNotNone(fila_b, "Portofino debe aparecer aunque no tenga movimientos")
+        self.assertAlmostEqual(fila_b["kg_recibidos"], 0.0, places=3)
+        self.assertAlmostEqual(fila_b["kg_devueltos"], 0.0, places=3)
+        self.assertAlmostEqual(fila_b["kg_neto"],      0.0, places=3)
+
+    # ── 5. Movimientos de otro mes no cuentan ────────────────────────────────
+
+    def test_movimientos_de_otro_mes_no_cuentan(self):
+        """Un retiro del mes anterior no aparece al consultar el mes actual."""
+        _rm(self.helado, "salida", 9.0, boca_salida="Jaguel", mes=(2026, 10))  # octubre
+
+        resp = self._get(self.MES)  # noviembre
+        fila = self._fila(resp, "Jaguel")
+        self.assertAlmostEqual(fila["kg_recibidos"], 0.0, places=3)
+        self.assertAlmostEqual(fila["kg_neto"],      0.0, places=3)
+
+    # ── 6. Dos bocas no se mezclan entre sí ──────────────────────────────────
+
+    def test_multiples_bocas_no_se_mezclan(self):
+        """Movimientos de boca A no afectan a boca B."""
+        _rm(self.helado,  "salida", 12.0, boca_salida="Jaguel",    mes=self._MES, grupo_id=1)
+        _rm(self.helado2, "salida",  7.5, boca_salida="Portofino", mes=self._MES, grupo_id=2)
+
+        resp = self._get(self.MES)
+        fila_a = self._fila(resp, "Jaguel")
+        fila_b = self._fila(resp, "Portofino")
+        self.assertAlmostEqual(fila_a["kg_recibidos"], 12.0, places=3)
+        self.assertAlmostEqual(fila_b["kg_recibidos"],  7.5, places=3)
+
+    # ── 7. Desglose por categoría (helados / tortas / gastro) ────────────────
+
+    def test_breakdown_plu_por_categoria(self):
+        """kg_helados, kg_tortas y kg_gastro detallan el retiro por rango de PLU."""
+        _rm(self.helado, "salida", 5.0, boca_salida="Jaguel", mes=self._MES, grupo_id=1)
+        _rm(self.torta,  "salida", 3.0, boca_salida="Jaguel", mes=self._MES, grupo_id=2)
+        _rm(self.gastro, "salida", 2.0, boca_salida="Jaguel", mes=self._MES, grupo_id=3)
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Jaguel")
+        self.assertAlmostEqual(fila["kg_helados"], 5.0, places=3)
+        self.assertAlmostEqual(fila["kg_tortas"],  3.0, places=3)
+        self.assertAlmostEqual(fila["kg_gastro"],  2.0, places=3)
+        self.assertAlmostEqual(fila["kg_recibidos"], 10.0, places=3)
+
+    # ── 8. diferencia incluye stock_inicial y kg_vendidos ────────────────────
+
+    def test_diferencia_incluye_conciliacion(self):
+        """diferencia = stock_inicial + kg_neto − kg_vendidos."""
+        _rm(self.helado, "salida", 20.0, boca_salida="Jaguel", mes=self._MES)
+        ConciliacionBoca.objects.create(
+            boca=self.boca_a,
+            mes=_date(2026, 11, 1),
+            stock_inicial=Decimal("5.000"),
+            kg_vendidos=Decimal("18.000"),
+        )
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Jaguel")
+        # diferencia = 5 + 20 - 18 = 7
+        self.assertAlmostEqual(fila["stock_inicial"], 5.0,  places=3)
+        self.assertAlmostEqual(fila["kg_vendidos"],  18.0,  places=3)
+        self.assertAlmostEqual(fila["diferencia"],    7.0,  places=3)
+
+    # ── 9. tipo="retiro" (legado) también cuenta ─────────────────────────────
+
+    def test_tipo_retiro_legacy_cuenta_como_salida(self):
+        """Registros históricos con tipo='retiro' se suman igual a tipo='salida'."""
+        _rm(self.helado, "retiro", 6.0, boca_salida="Portofino", mes=self._MES)
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Portofino")
+        self.assertAlmostEqual(fila["kg_recibidos"], 6.0, places=3)
+
+    # ── 10. Mes inválido devuelve 400 ────────────────────────────────────────
+
+    def test_mes_invalido_devuelve_400(self):
+        """Formato de mes inválido devuelve 400."""
+        resp = self._get("noviembre")
+        self.assertEqual(resp.status_code, 400)
+
+    # ── 11. Nombre de boca case-insensitive ──────────────────────────────────
+
+    def test_nombre_boca_case_insensitive(self):
+        """El match boca↔movimiento es case-insensitive (BUG-8)."""
+        _rm(self.helado, "salida", 4.0, boca_salida="JAGUEL", mes=self._MES)
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Jaguel")
+        self.assertAlmostEqual(fila["kg_recibidos"], 4.0, places=3)
+
+    # ── 12. Devolución con origen en mayúsculas también se imputa ────────────
+
+    def test_devolucion_origen_case_insensitive(self):
+        """El match origen↔boca para devoluciones es case-insensitive."""
+        _rm(self.helado, "devolucion", 2.5, origen="PORTOFINO", mes=self._MES)
+
+        resp = self._get(self.MES)
+        fila = self._fila(resp, "Portofino")
+        self.assertAlmostEqual(fila["kg_devueltos"], 2.5, places=3)
