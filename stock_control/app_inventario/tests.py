@@ -3637,3 +3637,201 @@ class TestConciliacionMensual(TestCase):
         resp = self._get(self.MES)
         fila = self._fila(resp, "Portofino")
         self.assertAlmostEqual(fila["kg_devueltos"], 2.5, places=3)
+
+
+# ─── C-20: Simulación mensual completa ───────────────────────────────────────
+
+def _rm_dia(prod, tipo, peso, boca_salida="", origen="", grupo_id=1, year=2026, month=12, day=1):
+    """Crea un RegistroMovimiento con timestamp en un día específico."""
+    rm = RegistroMovimiento.objects.create(
+        grupo_id=grupo_id,
+        producto=prod,
+        peso=Decimal(str(peso)),
+        tipo=tipo,
+        boca_salida=boca_salida or None,
+        origen=origen or None,
+    )
+    ts = datetime(year, month, day, 10, 0, 0, tzinfo=_UTC)
+    RegistroMovimiento.objects.filter(pk=rm.pk).update(timestamp=ts)
+    return rm
+
+
+class TestSimulacionMensual(TestCase):
+    """C-20: Simulación de un mes completo con múltiples bocas y operaciones mixtas.
+
+    Escenario Diciembre 2026
+    ========================
+    Bocas: Jaguel · Portofino · Villa Rosa
+
+    Jaguel
+      semana 1 (día  3): retiro  10.500 Frutilla + 8.200 Almendrado  → 18.700 kg
+      semana 2 (día 10): retiro  12.300 Frutilla + 5.100 Torta Rogel → 17.400 kg
+      semana 3 (día 17): retiro   9.800 Frutilla                     →  9.800 kg
+      devolución (día 20):        2.500 Frutilla                     →  2.500 kg devueltos
+      ─────────────────────────────────────────────────────────────────
+      kg_recibidos = 45.900   kg_devueltos = 2.500   kg_neto = 43.400
+      kg_helados = 40.800     kg_tortas = 5.100
+
+    Portofino
+      semana 1 (día  5): retiro  20.000 Frutilla                     → 20.000 kg
+      semana 2 (día 12): retiro  15.500 Almendrado                   → 15.500 kg
+      semana 3 (día 19): retiro   8.000 Paletón (gastro PLU 100)     →  8.000 kg
+      (sin devoluciones)
+      ─────────────────────────────────────────────────────────────────
+      kg_recibidos = 43.500   kg_devueltos = 0       kg_neto = 43.500
+      kg_helados = 35.500     kg_gastro = 8.000
+
+    Villa Rosa
+      semana 2 (día 11): retiro   7.600 Torta Rogel                  →  7.600 kg
+      devolución (día 25):        3.000 Torta Rogel                  →  3.000 kg devueltos
+      ─────────────────────────────────────────────────────────────────
+      kg_recibidos = 7.600    kg_devueltos = 3.000   kg_neto = 4.600
+      kg_tortas = 7.600
+
+    Conciliación guardada (Jaguel únicamente):
+      stock_inicial = 5.000   kg_vendidos = 42.000
+      diferencia = 5 + 43.4 − 42 = 6.400
+    """
+
+    URL = "/api/conciliacion/"
+    MES = "2026-12"
+
+    def setUp(self):
+        self.client = Client()
+
+        # Productos
+        self.frutilla   = crear_producto("001", "Frutilla")
+        self.almendrado = crear_producto("010", "Almendrado")
+        self.torta      = ProductoFijo.objects.create(plu="089", nombre="Torta Rogel",  stock_minimo=1, is_activo=True)
+        self.paleton    = ProductoFijo.objects.create(plu="100", nombre="Paletón",      stock_minimo=1, is_activo=True)
+
+        # Bocas
+        self.jaguel     = BocaSalida.objects.create(nombre="Jaguel")
+        self.portofino  = BocaSalida.objects.create(nombre="Portofino")
+        self.villa_rosa = BocaSalida.objects.create(nombre="Villa Rosa")
+
+        gid = 1
+
+        # ── Jaguel ───────────────────────────────────────────────────────────
+        _rm_dia(self.frutilla,   "salida", 10.500, boca_salida="Jaguel", grupo_id=gid, day=3);  gid += 1
+        _rm_dia(self.almendrado, "salida",  8.200, boca_salida="Jaguel", grupo_id=gid, day=3);  gid += 1
+        _rm_dia(self.frutilla,   "salida", 12.300, boca_salida="Jaguel", grupo_id=gid, day=10); gid += 1
+        _rm_dia(self.torta,      "salida",  5.100, boca_salida="Jaguel", grupo_id=gid, day=10); gid += 1
+        _rm_dia(self.frutilla,   "salida",  9.800, boca_salida="Jaguel", grupo_id=gid, day=17); gid += 1
+        _rm_dia(self.frutilla,   "devolucion", 2.500, origen="Jaguel",   grupo_id=gid, day=20); gid += 1
+
+        # ── Portofino ────────────────────────────────────────────────────────
+        _rm_dia(self.frutilla,   "salida", 20.000, boca_salida="Portofino", grupo_id=gid, day=5);  gid += 1
+        _rm_dia(self.almendrado, "salida", 15.500, boca_salida="Portofino", grupo_id=gid, day=12); gid += 1
+        _rm_dia(self.paleton,    "salida",  8.000, boca_salida="Portofino", grupo_id=gid, day=19); gid += 1
+
+        # ── Villa Rosa ───────────────────────────────────────────────────────
+        _rm_dia(self.torta, "salida",      7.600, boca_salida="Villa Rosa", grupo_id=gid, day=11); gid += 1
+        _rm_dia(self.torta, "devolucion",  3.000, origen="Villa Rosa",      grupo_id=gid, day=25); gid += 1
+
+        # ── Conciliación guardada (sólo Jaguel) ──────────────────────────────
+        ConciliacionBoca.objects.create(
+            boca=self.jaguel,
+            mes=_date(2026, 12, 1),
+            stock_inicial=Decimal("5.000"),
+            kg_vendidos=Decimal("42.000"),
+        )
+
+    def _resp(self):
+        return self.client.get(f"{self.URL}?mes={self.MES}")
+
+    def _fila(self, nombre):
+        data = self._resp().json()
+        return next(b for b in data["bocas"] if b["boca_nombre"] == nombre)
+
+    # ── Jaguel ───────────────────────────────────────────────────────────────
+
+    def test_jaguel_kg_recibidos(self):
+        """Jaguel: tres semanas de retiros suman 45.900 kg."""
+        self.assertAlmostEqual(self._fila("Jaguel")["kg_recibidos"], 45.900, places=3)
+
+    def test_jaguel_kg_devueltos(self):
+        """Jaguel: una devolución de 2.500 kg."""
+        self.assertAlmostEqual(self._fila("Jaguel")["kg_devueltos"], 2.500, places=3)
+
+    def test_jaguel_kg_neto(self):
+        """Jaguel: kg_neto = 45.9 − 2.5 = 43.400 kg."""
+        self.assertAlmostEqual(self._fila("Jaguel")["kg_neto"], 43.400, places=3)
+
+    def test_jaguel_breakdown_helados_tortas(self):
+        """Jaguel: 40.800 kg helados (PLU 1-88) y 5.100 kg tortas (PLU 89-98)."""
+        fila = self._fila("Jaguel")
+        self.assertAlmostEqual(fila["kg_helados"], 40.800, places=3)
+        self.assertAlmostEqual(fila["kg_tortas"],   5.100, places=3)
+        self.assertAlmostEqual(fila["kg_gastro"],   0.000, places=3)
+
+    def test_jaguel_diferencia_con_conciliacion(self):
+        """Jaguel: diferencia = 5 (inicial) + 43.4 (neto) − 42 (vendidos) = 6.400."""
+        fila = self._fila("Jaguel")
+        self.assertAlmostEqual(fila["stock_inicial"], 5.000, places=3)
+        self.assertAlmostEqual(fila["kg_vendidos"],  42.000, places=3)
+        self.assertAlmostEqual(fila["diferencia"],    6.400, places=3)
+
+    # ── Portofino ────────────────────────────────────────────────────────────
+
+    def test_portofino_kg_recibidos(self):
+        """Portofino: tres retiros suman 43.500 kg."""
+        self.assertAlmostEqual(self._fila("Portofino")["kg_recibidos"], 43.500, places=3)
+
+    def test_portofino_sin_devoluciones(self):
+        """Portofino: sin devoluciones → kg_devueltos = 0, kg_neto = kg_recibidos."""
+        fila = self._fila("Portofino")
+        self.assertAlmostEqual(fila["kg_devueltos"], 0.000, places=3)
+        self.assertAlmostEqual(fila["kg_neto"],     43.500, places=3)
+
+    def test_portofino_breakdown_helados_gastro(self):
+        """Portofino: 35.500 kg helados y 8.000 kg gastronómico (PLU 100)."""
+        fila = self._fila("Portofino")
+        self.assertAlmostEqual(fila["kg_helados"], 35.500, places=3)
+        self.assertAlmostEqual(fila["kg_tortas"],   0.000, places=3)
+        self.assertAlmostEqual(fila["kg_gastro"],   8.000, places=3)
+
+    def test_portofino_sin_conciliacion_diferencia_es_neto(self):
+        """Portofino sin conciliación guardada: diferencia = kg_neto (stock_inicial y kg_vendidos en 0)."""
+        fila = self._fila("Portofino")
+        self.assertAlmostEqual(fila["stock_inicial"], 0.000, places=3)
+        self.assertAlmostEqual(fila["kg_vendidos"],   0.000, places=3)
+        self.assertAlmostEqual(fila["diferencia"],   43.500, places=3)
+
+    # ── Villa Rosa ───────────────────────────────────────────────────────────
+
+    def test_villa_rosa_kg_neto(self):
+        """Villa Rosa: 7.600 recibidos − 3.000 devueltos = 4.600 kg neto."""
+        fila = self._fila("Villa Rosa")
+        self.assertAlmostEqual(fila["kg_recibidos"], 7.600, places=3)
+        self.assertAlmostEqual(fila["kg_devueltos"], 3.000, places=3)
+        self.assertAlmostEqual(fila["kg_neto"],      4.600, places=3)
+
+    def test_villa_rosa_breakdown_solo_tortas(self):
+        """Villa Rosa: sólo tortas (PLU 89), cero helados y gastro."""
+        fila = self._fila("Villa Rosa")
+        self.assertAlmostEqual(fila["kg_tortas"],  7.600, places=3)
+        self.assertAlmostEqual(fila["kg_helados"], 0.000, places=3)
+        self.assertAlmostEqual(fila["kg_gastro"],  0.000, places=3)
+
+    # ── Totales del mes ───────────────────────────────────────────────────────
+
+    def test_total_kg_recibidos_del_mes(self):
+        """Suma de kg_recibidos de las tres bocas: 45.9 + 43.5 + 7.6 = 97.000 kg."""
+        data = self._resp().json()
+        total = sum(b["kg_recibidos"] for b in data["bocas"])
+        self.assertAlmostEqual(total, 97.000, places=3)
+
+    def test_total_kg_neto_del_mes(self):
+        """Suma de kg_neto de todas las bocas: 43.4 + 43.5 + 4.6 = 91.500 kg."""
+        data = self._resp().json()
+        total = sum(b["kg_neto"] for b in data["bocas"])
+        self.assertAlmostEqual(total, 91.500, places=3)
+
+    def test_respuesta_incluye_las_tres_bocas(self):
+        """El endpoint devuelve las tres bocas creadas."""
+        data = self._resp().json()
+        nombres = {b["boca_nombre"] for b in data["bocas"]}
+        self.assertIn("Jaguel",     nombres)
+        self.assertIn("Portofino",  nombres)
+        self.assertIn("Villa Rosa", nombres)
