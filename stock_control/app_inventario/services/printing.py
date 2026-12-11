@@ -136,15 +136,19 @@ def precio_para_boca(boca, nombre_producto: str, plu: str, precios: dict = None)
 # COMPROBANTE DE MOVIMIENTO
 # ==========================
 
-def print_grupo_movimiento(grupo_id: int, copias: int = 1):
+def _build_ticket_dummy(grupo_id: int, copias: int = 1):
+    """Construye el comprobante y devuelve el objeto Dummy con los bytes ESC/POS.
+
+    Separado de print_grupo_movimiento para permitir preview sin impresora.
+    Devuelve None si el grupo es un ingreso (no genera ticket).
+    """
     from app_inventario.models import GrupoMovimiento, RegistroMovimiento
 
     g = GrupoMovimiento.objects.select_related("destino").get(grupo_id=grupo_id)
 
     if g.tipo == "ingreso":
-        return
+        return None
 
-    # Listar items individuales (no agregados) para mostrar el codigo_barras de cada balde.
     items = list(
         RegistroMovimiento.objects
         .filter(grupo_id=grupo_id)
@@ -238,6 +242,88 @@ def print_grupo_movimiento(grupo_id: int, copias: int = 1):
 
         p.cut()
 
+    return p
+
+
+def _escpos_to_text(raw: bytes) -> str:
+    """Extrae el texto legible de un stream ESC/POS saltando comandos de control.
+
+    Parsea los comandos ESC y GS más comunes de python-escpos para evitar que
+    los bytes de comando que caen en el rango ASCII imprimible aparezcan en
+    el texto de salida.
+    """
+    # Cantidad de bytes a saltar después de ESC+cmd (parámetros fijos).
+    # Comandos con parámetro de longitud variable se tratan aparte.
+    _ESC_PARAMS = {
+        0x40: 0,  # ESC @ initialize
+        0x61: 1,  # ESC a n  align
+        0x45: 1,  # ESC E n  bold
+        0x4D: 1,  # ESC M n  font
+        0x21: 1,  # ESC ! n  print mode
+        0x74: 1,  # ESC t n  codepage
+        0x52: 1,  # ESC R n  international charset
+        0x32: 0,  # ESC 2    default line spacing
+        0x33: 1,  # ESC 3 n  line spacing
+        0x64: 1,  # ESC d n  feed n lines
+        0x69: 0,  # ESC i    cut full
+        0x6D: 0,  # ESC m    cut partial
+        0x62: 1,  # ESC b n  (custom)
+    }
+    _GS_PARAMS = {
+        0x21: 1,  # GS ! n   char size
+        0x42: 1,  # GS B n   reverse print
+        0x56: 1,  # GS V n   cut (simplificado; algunos tienen 2 params)
+        0x68: 1,  # GS h n   barcode height
+        0x77: 1,  # GS w n   barcode width
+        0x48: 1,  # GS H n   barcode HRI
+        0x66: 1,  # GS f n
+        0x6C: 1,  # GS l n
+    }
+
+    result = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        b = raw[i]
+        if b == 0x0A:            # LF → nueva línea
+            result.append('\n')
+            i += 1
+        elif b == 0x0D:          # CR → ignorar
+            i += 1
+        elif b == 0x1B:          # ESC + cmd [+ params]
+            i += 1
+            if i < n:
+                cmd = raw[i]
+                i += 1
+                skip = _ESC_PARAMS.get(cmd, 0)
+                i += skip
+        elif b == 0x1D:          # GS + cmd [+ params]
+            i += 1
+            if i < n:
+                cmd = raw[i]
+                i += 1
+                skip = _GS_PARAMS.get(cmd, 0)
+                i += skip
+        elif 0x20 <= b <= 0x7E:  # ASCII imprimible
+            result.append(chr(b))
+            i += 1
+        else:                    # otros controles → ignorar
+            i += 1
+    return ''.join(result)
+
+
+def ticket_as_text(grupo_id: int, copias: int = 1) -> str:
+    """Devuelve el ticket de un grupo como texto plano, sin enviar a impresora."""
+    p = _build_ticket_dummy(grupo_id, copias)
+    if p is None:
+        return "(El grupo es un ingreso — no genera ticket)"
+    return _escpos_to_text(p.output)
+
+
+def print_grupo_movimiento(grupo_id: int, copias: int = 1):
+    p = _build_ticket_dummy(grupo_id, copias)
+    if p is None:
+        return
     _send_to_spooler(p.output, getattr(settings, "EPSON_PRINTER_NAME", "EPSON TM-T88V Receipt"))
 
 
