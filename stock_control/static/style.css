@@ -4136,3 +4136,31 @@ input.dev-card-peso-input.modificado {
 .form-inline {
   display: inline;
 }
+
+/* ============================================
+   MODAL DE PREVIEW DE TICKET
+   ============================================ */
+.ticket-preview-modal {
+    max-width: 480px;
+}
+
+.ticket-loading {
+    text-align: center;
+    color: var(--color-text-muted);
+    padding: 24px 0;
+    font-size: 0.95rem;
+}
+
+.ticket-texto {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    white-space: pre;
+    overflow-x: auto;
+    background: #f9f8f5;
+    border: 1px solid #d8d4c8;
+    border-radius: 4px;
+    padding: 16px 18px;
+    margin: 0;
+    color: #1a1a1a;
+}

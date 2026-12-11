@@ -212,6 +212,11 @@
                         </div>
                     </div>
                     <div class="movement-actions">
+                        {% if grupo.tipo != 'ingreso' %}
+                        <button class="btn-icon-small" onclick="event.stopPropagation(); verTicketPreview('{{ grupo.grupo_id }}')" title="Ver comprobante" aria-label="Ver comprobante">
+                            🧾
+                        </button>
+                        {% endif %}
                         <button class="btn-icon-small" onclick="event.stopPropagation(); reimprimirTicket('{{ grupo.grupo_id }}')" title="Reimprimir" aria-label="Reimprimir">
                             🖨️
                         </button>
@@ -408,6 +413,18 @@
             <div class="confirm-buttons">
                 <button id="confirmCancel" class="btn-secondary" onclick="cerrarConfirmacion()">Cancelar</button>
                 <button id="confirmDelete" class="btn-danger">Eliminar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Vista Previa de Ticket -->
+    <div id="ticketModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ticket-modal-title">
+        <div class="modal-content ticket-preview-modal">
+            <span class="close" role="button" aria-label="Cerrar" onclick="cerrarTicketPreview()">&times;</span>
+            <h2 id="ticket-modal-title">Comprobante <span id="ticketGrupoId"></span></h2>
+            <div id="ticketPreviewBody">
+                <div id="ticketLoading" class="ticket-loading">Cargando...</div>
+                <pre id="ticketTexto" class="ticket-texto" aria-live="polite"></pre>
             </div>
         </div>
     </div>
@@ -671,6 +688,34 @@
                     }
                 })
                 .catch(err => Toast.error('Error de conexión'));
+        }
+
+        function verTicketPreview(grupoId) {
+            const modal = document.getElementById('ticketModal');
+            document.getElementById('ticketGrupoId').textContent = '#' + grupoId;
+            document.getElementById('ticketLoading').style.display = 'block';
+            document.getElementById('ticketTexto').textContent = '';
+            _abrirModalDetalle(modal);
+            fetch(`/api/ticket_preview/${grupoId}/`)
+                .then(r => r.json())
+                .then(data => {
+                    document.getElementById('ticketLoading').style.display = 'none';
+                    if (data.es_ingreso) {
+                        document.getElementById('ticketTexto').textContent = '(Este movimiento es un ingreso y no genera comprobante)';
+                    } else if (data.texto) {
+                        document.getElementById('ticketTexto').textContent = data.texto;
+                    } else {
+                        document.getElementById('ticketTexto').textContent = '(Sin contenido)';
+                    }
+                })
+                .catch(() => {
+                    document.getElementById('ticketLoading').style.display = 'none';
+                    document.getElementById('ticketTexto').textContent = 'Error al cargar el comprobante.';
+                });
+        }
+
+        function cerrarTicketPreview() {
+            _cerrarModalDetalle(document.getElementById('ticketModal'));
         }
 
         document.getElementById("confirmDelete").addEventListener("click", function() {

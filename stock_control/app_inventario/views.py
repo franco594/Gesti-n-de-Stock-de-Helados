@@ -3630,3 +3630,18 @@ def api_precios_bocas(request):
         return JsonResponse({'success': True, 'actualizadas': actualizadas})
 
     return JsonResponse({'error': 'Método no permitido'}, status=405)
+
+
+def api_ticket_preview(request, grupo_id):
+    """GET: devuelve el contenido textual del ticket para un grupo de movimiento."""
+    if request.method != 'GET':
+        return JsonResponse({'error': 'Método no permitido'}, status=405)
+    try:
+        grupo = GrupoMovimiento.objects.get(grupo_id=grupo_id)
+    except GrupoMovimiento.DoesNotExist:
+        return JsonResponse({'error': f'Grupo {grupo_id} no encontrado'}, status=404)
+    if grupo.tipo == 'ingreso':
+        return JsonResponse({'texto': None, 'es_ingreso': True})
+    from app_inventario.services.printing import ticket_as_text
+    texto = ticket_as_text(grupo_id)
+    return JsonResponse({'texto': texto, 'es_ingreso': False, 'tipo': grupo.tipo})
