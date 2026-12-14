@@ -210,7 +210,7 @@ class ConciliacionBoca(models.Model):
 
 class ConfiguracionSistema(models.Model):
     clave = models.CharField(max_length=50, primary_key=True)
-    valor = models.CharField(max_length=200)
+    valor = models.CharField(max_length=2000)
     descripcion = models.CharField(max_length=200, blank=True)
 
     class Meta:
