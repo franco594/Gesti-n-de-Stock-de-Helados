@@ -4,6 +4,7 @@ from django.db.models import Sum, Count, Q
 from django.db.models.functions import Cast
 from django.db.models import IntegerField
 from decimal import Decimal
+import json
 import pytz
 
 from app_inventario.models import ProductoFijo
@@ -76,6 +77,21 @@ CAT3_NOMBRES = {
 }
 
 
+def _get_categorias() -> tuple:
+    """Carga las listas de productos por categoría desde DB, con fallback a los valores hardcodeados."""
+    try:
+        from app_inventario.models import ConfiguracionSistema
+        rows = {c.clave: c.valor for c in ConfiguracionSistema.objects.filter(
+            clave__in=['cat1_productos', 'cat2_productos', 'cat3_productos']
+        )}
+        cat1 = set(json.loads(rows['cat1_productos'])) if 'cat1_productos' in rows else CAT1_NOMBRES
+        cat2 = set(json.loads(rows['cat2_productos'])) if 'cat2_productos' in rows else CAT2_NOMBRES
+        cat3 = set(json.loads(rows['cat3_productos'])) if 'cat3_productos' in rows else CAT3_NOMBRES
+        return cat1, cat2, cat3
+    except Exception:
+        return CAT1_NOMBRES, CAT2_NOMBRES, CAT3_NOMBRES
+
+
 def _norm(nombre: str) -> str:
     return " ".join((nombre or "").strip().upper().split())
 
@@ -97,9 +113,12 @@ def _get_precios() -> dict:
         return defaults
 
 
-def costo_por_kilo(nombre_producto: str, plu: str, precios: dict = None) -> Decimal:
+def costo_por_kilo(nombre_producto: str, plu: str, precios: dict = None, categorias: tuple = None) -> Decimal:
     if precios is None:
         precios = _get_precios()
+    if categorias is None:
+        categorias = _get_categorias()
+    cat1, cat2, cat3 = categorias
     nombre = _norm(nombre_producto)
     try:
         plu_int = int(plu)
@@ -111,17 +130,17 @@ def costo_por_kilo(nombre_producto: str, plu: str, precios: dict = None) -> Deci
             return precios['precio_gastronomico_pistacho']
         return precios['precio_gastronomico']
 
-    if nombre in CAT1_NOMBRES:
+    if nombre in cat1:
         return precios['precio_cat1']
-    if nombre in CAT2_NOMBRES:
+    if nombre in cat2:
         return precios['precio_cat2']
-    if nombre in CAT3_NOMBRES:
+    if nombre in cat3:
         return precios['precio_cat3']
 
     return precios['precio_cat1']
 
 
-def precio_para_boca(boca, nombre_producto: str, plu: str, precios: dict = None) -> Decimal:
+def precio_para_boca(boca, nombre_producto: str, plu: str, precios: dict = None, categorias: tuple = None) -> Decimal:
     """Devuelve el precio/kg a aplicar para una boca de salida.
 
     Si la boca tiene `precio_por_kilo` configurado, lo usa para todos los
@@ -129,7 +148,7 @@ def precio_para_boca(boca, nombre_producto: str, plu: str, precios: dict = None)
     """
     if boca is not None and boca.precio_por_kilo is not None:
         return Decimal(str(boca.precio_por_kilo))
-    return costo_por_kilo(nombre_producto, plu, precios)
+    return costo_por_kilo(nombre_producto, plu, precios, categorias)
 
 
 # ==========================
@@ -162,6 +181,7 @@ def _build_ticket_dummy(grupo_id: int, copias: int = 1):
 
     p = _dummy()
     precios = _get_precios()
+    categorias = _get_categorias()
 
     for _ in range(max(1, int(copias))):
         # ── Encabezado ──────────────────────────────────────────────
@@ -219,7 +239,7 @@ def _build_ticket_dummy(grupo_id: int, copias: int = 1):
                 nombre = (item.producto.nombre or "")
                 plu = (item.producto.plu or "")
                 kg = Decimal(str(item.peso or 0))
-                precio = precio_para_boca(g.destino, nombre, plu, precios)
+                precio = precio_para_boca(g.destino, nombre, plu, precios, categorias)
                 costo = (kg * precio).quantize(Decimal("0.01"))
                 total_costo += costo
                 p.textln(

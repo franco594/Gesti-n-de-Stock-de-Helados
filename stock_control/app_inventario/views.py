@@ -54,6 +54,39 @@ _CONFIG_DEFAULTS = {
     'valor_inventario_kg':          '22500',
 }
 
+_CAT_DEFAULTS = {
+    'cat1_productos': json.dumps(sorted([
+        "LIMON", "FRUTILLA AL AGUA", "FRAMBUESA", "AMERICANA", "GRANIZADO",
+        "BANANA SPLIT", "TRAMONTANA", "VAINILLA", "CHOCOTORTA",
+        "FRUTILLA A LA CREMA", "CREMA OREO", "CREMA DEL CIELO",
+        "MENTA GRANIZADA", "MASCARPONE CON FRUTOS", "PANNACOTTA",
+        "DCE DE LECHE", "DCE DE LECHE GRANIZADO", "CHOCOLATE",
+    ])),
+    'cat2_productos': json.dumps(sorted([
+        "CHOCOLATE C/ALMENDRAS", "CABSHA", "AMARGO", "SAMBAYON",
+    ])),
+    'cat3_productos': json.dumps(sorted([
+        "CHOCO DUBAI", "PISTACHO",
+    ])),
+}
+
+
+def _norm_nombre(nombre: str) -> str:
+    return " ".join((nombre or "").strip().upper().split())
+
+
+def _get_cat_lists() -> dict:
+    """Devuelve las listas de categorías como sets, leyendo de DB con fallback a defaults."""
+    rows = {c.clave: c.valor for c in ConfiguracionSistema.objects.filter(clave__in=_CAT_DEFAULTS)}
+    result = {}
+    for key, default in _CAT_DEFAULTS.items():
+        raw = rows.get(key, default)
+        try:
+            result[key] = set(json.loads(raw))
+        except Exception:
+            result[key] = set(json.loads(default))
+    return result
+
 def get_config(clave, default=None):
     try:
         return ConfiguracionSistema.objects.get(clave=clave).valor
@@ -3645,3 +3678,63 @@ def api_ticket_preview(request, grupo_id):
     from app_inventario.services.printing import ticket_as_text
     texto = ticket_as_text(grupo_id)
     return JsonResponse({'texto': texto, 'es_ingreso': False, 'tipo': grupo.tipo})
+
+
+@csrf_exempt
+def api_config_categorias(request):
+    """GET: lista de productos activos (PLU 1-98) con su categoría asignada.
+    POST: guarda la asignación de categorías {cat1: [...], cat2: [...], cat3: [...]}.
+    """
+    if request.method == 'GET':
+        cats = _get_cat_lists()
+        from django.db.models.functions import Cast as _Cast
+        from django.db.models import IntegerField as _IF
+        productos_qs = (
+            ProductoFijo.objects
+            .filter(is_activo=True)
+            .annotate(plu_int=_Cast('plu', _IF()))
+            .filter(plu_int__gte=1, plu_int__lte=98)
+            .order_by('nombre')
+            .values('plu', 'nombre')
+        )
+        resultado = []
+        for p in productos_qs:
+            nombre = _norm_nombre(p['nombre'])
+            if nombre in cats['cat3_productos']:
+                cat = '3'
+            elif nombre in cats['cat2_productos']:
+                cat = '2'
+            else:
+                cat = '1'
+            resultado.append({'plu': p['plu'], 'nombre': p['nombre'], 'categoria': cat})
+        return JsonResponse({'productos': resultado})
+
+    if request.method == 'POST':
+        try:
+            data = json.loads(request.body or '{}')
+        except json.JSONDecodeError:
+            return JsonResponse({'error': 'JSON inválido'}, status=400)
+
+        cat1 = data.get('cat1', [])
+        cat2 = data.get('cat2', [])
+        cat3 = data.get('cat3', [])
+
+        if not (isinstance(cat1, list) and isinstance(cat2, list) and isinstance(cat3, list)):
+            return JsonResponse({'error': 'Formato inválido'}, status=400)
+
+        def normalizar(lst):
+            return sorted({_norm_nombre(x) for x in lst if str(x).strip()})
+
+        for clave, lista in [
+            ('cat1_productos', normalizar(cat1)),
+            ('cat2_productos', normalizar(cat2)),
+            ('cat3_productos', normalizar(cat3)),
+        ]:
+            ConfiguracionSistema.objects.update_or_create(
+                clave=clave,
+                defaults={'valor': json.dumps(lista), 'descripcion': ''},
+            )
+
+        return JsonResponse({'success': True, 'message': 'Categorías guardadas correctamente'})
+
+    return JsonResponse({'error': 'Método no permitido'}, status=405)

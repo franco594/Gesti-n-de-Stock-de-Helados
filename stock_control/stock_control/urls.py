@@ -49,6 +49,9 @@ from app_inventario.views import (
 
     # Preview de ticket
     api_ticket_preview,
+
+    # Categorías editables
+    api_config_categorias,
 )
 
 urlpatterns = [
@@ -137,4 +140,5 @@ urlpatterns = [
     path('api/config/precios/', api_config_precios, name='api_config_precios'),
     path('api/precios_bocas/', api_precios_bocas, name='api_precios_bocas'),
     path('api/ticket_preview/<int:grupo_id>/', api_ticket_preview, name='api_ticket_preview'),
+    path('api/config/categorias/', api_config_categorias, name='api_config_categorias'),
 ]

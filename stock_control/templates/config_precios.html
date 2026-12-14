@@ -140,6 +140,58 @@
             background: #dbeafe;
             color: #1e40af;
         }
+        .cats-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: .9rem;
+        }
+        .cats-table th {
+            text-align: left;
+            padding: 8px 12px;
+            font-size: .75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .05em;
+            color: #64748b;
+            border-bottom: 2px solid #e2e8f0;
+            background: #f8fafc;
+        }
+        .cats-table td {
+            padding: 8px 12px;
+            border-bottom: 1px solid #f1f5f9;
+            vertical-align: middle;
+        }
+        .cats-table tr:last-child td { border-bottom: none; }
+        .cats-table tr:hover td { background: #f8fafc; }
+        .cats-table .prod-nombre { font-weight: 600; color: #1e293b; }
+        .cats-table .prod-plu { color: #94a3b8; font-size: .82rem; font-variant-numeric: tabular-nums; }
+        .cat-select {
+            padding: 5px 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 7px;
+            font-size: .88rem;
+            font-family: inherit;
+            background: white;
+            cursor: pointer;
+        }
+        .cat-select:focus {
+            outline: none;
+            border-color: #1e40af;
+            box-shadow: 0 0 0 2px rgba(30,64,175,.15);
+        }
+        .cat-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: .72rem;
+            font-weight: 700;
+            letter-spacing: .02em;
+            min-width: 54px;
+            text-align: center;
+        }
+        .cat-badge-1 { background: #e0f2fe; color: #0369a1; }
+        .cat-badge-2 { background: #fef9c3; color: #854d0e; }
+        .cat-badge-3 { background: #fce7f3; color: #9d174d; }
     </style>
 </head>
 <body>
@@ -177,6 +229,23 @@
                     <div class="skeleton" style="height:10px;border-radius:4px;width:78%;"></div>
                     <div class="skeleton" style="height:32px;border-radius:8px;width:120px;"></div>
                 </div>
+            </div>
+        </section>
+
+        <!-- Categorías de productos -->
+        <section class="movements-section card" style="margin-top:20px;">
+            <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
+                <div>
+                    <h2>Categorías de productos</h2>
+                    <p class="card-subtitle">Asigna cada producto a su categoría de precio. Los gastronómicos (PLU 100–199) siempre usan precio gastronómico.</p>
+                </div>
+                <button class="btn btn-primary" id="btnGuardarCats" onclick="guardarCategorias()">Guardar</button>
+            </div>
+
+            <div id="catsContainer" style="padding:0 20px 20px;">
+                <div class="skeleton" style="height:14px;border-radius:4px;width:40%;margin-bottom:10px;"></div>
+                <div class="skeleton" style="height:14px;border-radius:4px;width:55%;margin-bottom:10px;"></div>
+                <div class="skeleton" style="height:14px;border-radius:4px;width:35%;"></div>
             </div>
         </section>
 
@@ -271,7 +340,99 @@
     }
 
     cargarPrecios();
+    cargarCategorias();
     cargarBocas();
+
+    // ─── Categorías de productos ──────────────────────────────────────────────
+
+    const CAT_LABELS = { '1': 'Categoría 1', '2': 'Categoría 2', '3': 'Categoría 3' };
+
+    async function cargarCategorias() {
+        const r = await fetch('/api/config/categorias/');
+        const data = await r.json();
+        const productos = data.productos || [];
+        const container = document.getElementById('catsContainer');
+        if (!container) return;
+
+        if (productos.length === 0) {
+            container.innerHTML = '<p style="color:#94a3b8;font-size:.88rem;padding:10px 0;">No hay productos activos (PLU 1–98).</p>';
+            return;
+        }
+
+        const filas = productos.map(p => {
+            const opts = ['1','2','3'].map(v =>
+                `<option value="${v}" ${p.categoria === v ? 'selected' : ''}>${CAT_LABELS[v]}</option>`
+            ).join('');
+            return `
+            <tr>
+                <td class="prod-nombre">${escHtml(p.nombre)}</td>
+                <td class="prod-plu">${escHtml(p.plu)}</td>
+                <td>
+                    <span class="cat-badge cat-badge-${p.categoria}" id="badge-${escHtml(p.plu)}">Cat ${p.categoria}</span>
+                </td>
+                <td>
+                    <select class="cat-select" data-plu="${escHtml(p.plu)}" data-nombre="${escHtml(p.nombre)}"
+                            onchange="actualizarBadge(this)">
+                        ${opts}
+                    </select>
+                </td>
+            </tr>`;
+        }).join('');
+
+        container.innerHTML = `
+            <table class="cats-table">
+                <thead>
+                    <tr>
+                        <th>Producto</th>
+                        <th>PLU</th>
+                        <th>Categoría actual</th>
+                        <th>Cambiar a</th>
+                    </tr>
+                </thead>
+                <tbody>${filas}</tbody>
+            </table>`;
+    }
+
+    function actualizarBadge(select) {
+        const plu = select.dataset.plu;
+        const val = select.value;
+        const badge = document.getElementById('badge-' + plu);
+        if (badge) {
+            badge.className = 'cat-badge cat-badge-' + val;
+            badge.textContent = 'Cat ' + val;
+        }
+    }
+
+    async function guardarCategorias() {
+        const selects = document.querySelectorAll('.cat-select');
+        if (selects.length === 0) return;
+
+        const cat1 = [], cat2 = [], cat3 = [];
+        selects.forEach(s => {
+            const nombre = s.dataset.nombre;
+            if (s.value === '2') cat2.push(nombre);
+            else if (s.value === '3') cat3.push(nombre);
+            else cat1.push(nombre);
+        });
+
+        const btn = document.getElementById('btnGuardarCats');
+        if (btn) { btn.disabled = true; btn.textContent = '...'; }
+
+        try {
+            const r = await fetch('/api/config/categorias/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+                body: JSON.stringify({ cat1, cat2, cat3 }),
+            });
+            const data = await r.json();
+            if (data.success) toast('Categorías guardadas');
+            else toast(data.error || 'Error al guardar', true);
+        } catch (e) {
+            toast('Error de red', true);
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+        }
+    }
 
     // ─── Bocas de salida ──────────────────────────────────────────────────────
 
