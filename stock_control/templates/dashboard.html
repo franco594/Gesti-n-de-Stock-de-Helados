@@ -168,6 +168,15 @@
                             </select>
                         </div>
                         
+                        <!-- Toggle kg brutos / netos -->
+                        <div class="period-selector">
+                            <label for="modo-kg" style="margin-right: 6px; font-weight: 600;">Modo:</label>
+                            <select id="modo-kg" class="select-period" onchange="actualizarGraficoMovimientos()">
+                                <option value="neto">Kg netos</option>
+                                <option value="bruto">Kg brutos</option>
+                            </select>
+                        </div>
+
                         <!-- Fechas personalizadas (ocultas por defecto) -->
                         <div id="custom-dates" class="custom-dates" style="display: none;">
                             <div class="date-inputs">

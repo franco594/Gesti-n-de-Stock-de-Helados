@@ -2710,6 +2710,123 @@ def reiniciar_stock(request):
             return JsonResponse({"success": False, "error": str(e)}, status=500)
     return JsonResponse({"success": False, "error": "Método no permitido"}, status=405)
 
+def _calcular_movimientos_grafico(fecha_desde, fecha_hasta, mov_plu_q):
+    """
+    Agrega movimientos por período (día o semana) usando ORM con timezone Argentina.
+    Devuelve dict con labels, por_boca, total_retiros, ingresos, agrupar_por.
+    > 120 días → agrupa por semana (TruncWeek).
+    """
+    from decimal import Decimal as _D
+    from datetime import timedelta
+    from django.db.models.functions import TruncDate, TruncWeek
+    import pytz as _pytz
+
+    TZ_AR = _pytz.timezone('America/Argentina/Buenos_Aires')
+
+    diff_dias = (fecha_hasta.date() - fecha_desde.date()).days + 1
+    usar_semanas = diff_dias > 120
+
+    if usar_semanas:
+        trunc_cls = TruncWeek
+        primer_lunes = fecha_desde.date() - timedelta(days=fecha_desde.date().weekday())
+        periodos = []
+        cur = primer_lunes
+        while cur <= fecha_hasta.date():
+            periodos.append(cur)
+            cur += timedelta(weeks=1)
+        fmt_p = lambda d: f"Sem {d.strftime('%d/%m')}"
+    else:
+        trunc_cls = TruncDate
+        periodos = [fecha_desde.date() + timedelta(days=i) for i in range(diff_dias)]
+        fmt_p = lambda d: d.strftime('%d/%m')
+
+    def to_date(val):
+        return val.date() if hasattr(val, 'date') else val
+
+    # Retiros
+    ret_rows = (
+        RegistroMovimiento.objects
+        .filter(mov_plu_q, tipo='salida', timestamp__gte=fecha_desde, timestamp__lte=fecha_hasta)
+        .annotate(periodo=trunc_cls('timestamp', tzinfo=TZ_AR))
+        .values('periodo', 'boca_salida')
+        .annotate(kg=Sum('peso'), baldes=Count('id'))
+    )
+    ret_map = {}
+    bocas_set = set()
+    for r in ret_rows:
+        p = to_date(r['periodo'])
+        boca = (r['boca_salida'] or '').strip() or '(sin boca)'
+        bocas_set.add(boca)
+        key = (p, boca)
+        entry = ret_map.setdefault(key, {'kg': _D(0), 'baldes': 0})
+        entry['kg'] += r['kg'] or _D(0)
+        entry['baldes'] += r['baldes'] or 0
+
+    # Devoluciones
+    dev_rows = (
+        RegistroMovimiento.objects
+        .filter(mov_plu_q, tipo='devolucion', timestamp__gte=fecha_desde, timestamp__lte=fecha_hasta)
+        .annotate(periodo=trunc_cls('timestamp', tzinfo=TZ_AR))
+        .values('periodo', 'origen')
+        .annotate(kg_dev=Sum('peso'))
+    )
+    dev_map = {}
+    for d in dev_rows:
+        p = to_date(d['periodo'])
+        boca = (d['origen'] or '').strip() or '(sin boca)'
+        key = (p, boca)
+        dev_map[key] = dev_map.get(key, _D(0)) + (d['kg_dev'] or _D(0))
+
+    # Ingresos
+    ing_rows = (
+        RegistroMovimiento.objects
+        .filter(mov_plu_q, tipo='ingreso', timestamp__gte=fecha_desde, timestamp__lte=fecha_hasta)
+        .annotate(periodo=trunc_cls('timestamp', tzinfo=TZ_AR))
+        .values('periodo')
+        .annotate(kg=Sum('peso'), baldes=Count('id'))
+    )
+    ing_map = {}
+    for i in ing_rows:
+        p = to_date(i['periodo'])
+        ing_map[p] = {'kg': float(i['kg'] or 0), 'baldes': i['baldes'] or 0}
+
+    bocas_sorted = sorted(bocas_set)
+
+    por_boca = {}
+    for boca in bocas_sorted:
+        serie = []
+        for p in periodos:
+            ret = ret_map.get((p, boca), {'kg': _D(0), 'baldes': 0})
+            dev = dev_map.get((p, boca), _D(0))
+            serie.append({
+                'kg_bruto': round(float(ret['kg']), 1),
+                'kg_neto':  round(float(ret['kg'] - dev), 1),
+                'baldes':   ret['baldes'],
+            })
+        por_boca[boca] = serie
+
+    total_retiros = []
+    for p in periodos:
+        kb = sum(float(ret_map.get((p, b), {'kg': _D(0)})['kg']) for b in bocas_sorted)
+        kd = sum(float(dev_map.get((p, b), _D(0))) for b in bocas_sorted)
+        bl = sum(ret_map.get((p, b), {'baldes': 0})['baldes'] for b in bocas_sorted)
+        total_retiros.append({'kg_bruto': round(kb, 1), 'kg_neto': round(kb - kd, 1), 'baldes': bl})
+
+    ingresos_serie = [
+        {'kg': round(ing_map.get(p, {'kg': 0})['kg'], 1),
+         'baldes': ing_map.get(p, {'baldes': 0})['baldes']}
+        for p in periodos
+    ]
+
+    return {
+        'labels': [fmt_p(p) for p in periodos],
+        'por_boca': por_boca,
+        'total_retiros': total_retiros,
+        'ingresos': ingresos_serie,
+        'agrupar_por': 'semana' if usar_semanas else 'dia',
+    }
+
+
 # views.py
 def dashboard(request):
     hoy = timezone.now().date()
@@ -2900,129 +3017,64 @@ def api_dashboard_metricas(request):
         )[:10]
         
         # ============================================================
-        # 7. GRÁFICO DE MOVIMIENTOS (Últimos 7 días)
-        # ============================================================
-        
-        movimientos_7_dias = []
-        for i in range(7):
-            dia = inicio_dia - timedelta(days=6-i)
-            dia_siguiente = dia + timedelta(days=1)
-            
-            movs = RegistroMovimiento.objects.filter(
-                mov_plu_q, timestamp__gte=dia, timestamp__lt=dia_siguiente
-            ).aggregate(
-                ingresos=Count('id', filter=Q(tipo='ingreso')),
-                retiros=Count('id', filter=Q(tipo='salida')),
-                kg_ingresados=Sum('peso', filter=Q(tipo='ingreso')),
-                kg_retirados=Sum('peso', filter=Q(tipo='salida'))
-            )
-
-            movimientos_7_dias.append({
-                'fecha': dia.strftime('%d/%m'),
-                'dia_completo': dia.strftime('%Y-%m-%d'),
-                'ingresos': movs['ingresos'] or 0,
-                'retiros': movs['retiros'] or 0,
-                'kg_ingresados': float(movs['kg_ingresados'] or 0),
-                'kg_retirados': float(movs['kg_retirados'] or 0)
-            })
-
-        # ============================================================
-        # 7B. GRÁFICO DE MOVIMIENTOS ÚLTIMOS 30 DÍAS
+        # 7. GRÁFICO DE MOVIMIENTOS (7 días, 30 días, custom)
+        # Usa _calcular_movimientos_grafico — ORM + timezone Argentina
         # ============================================================
 
-        movimientos_30_dias = []
-        for i in range(30):
-            dia = inicio_dia - timedelta(days=29-i)  # Empezar desde hace 29 días
-            dia_siguiente = dia + timedelta(days=1)
-            
-            movs = RegistroMovimiento.objects.filter(
-                mov_plu_q, timestamp__gte=dia, timestamp__lt=dia_siguiente
-            ).aggregate(
-                ingresos=Count('id', filter=Q(tipo='ingreso')),
-                retiros=Count('id', filter=Q(tipo='salida')),
-                kg_ingresados=Sum('peso', filter=Q(tipo='ingreso')),
-                kg_retirados=Sum('peso', filter=Q(tipo='salida'))
-            )
+        inicio_7 = inicio_dia - timedelta(days=6)
+        movimientos_7_dias = _calcular_movimientos_grafico(inicio_7, hoy, mov_plu_q)
 
-            movimientos_30_dias.append({
-                'dia': i + 1,
-                'fecha': dia.strftime('%d/%m'),
-                'fecha_completa': dia.strftime('%Y-%m-%d'),
-                'ingresos': movs['ingresos'] or 0,
-                'retiros': movs['retiros'] or 0,
-                'kg_ingresados': float(movs['kg_ingresados'] or 0),
-                'kg_retirados': float(movs['kg_retirados'] or 0),
-                'es_hoy': dia.date() == hoy.date()
-            })
+        inicio_30 = inicio_dia - timedelta(days=29)
+        movimientos_30_dias = _calcular_movimientos_grafico(inicio_30, hoy, mov_plu_q)
 
-        # Resumen de los últimos 30 días
+        # Resumen de los últimos 30 días (agregado simple, sin loop)
+        agg_30 = RegistroMovimiento.objects.filter(
+            mov_plu_q, timestamp__gte=inicio_30, timestamp__lte=hoy
+        ).aggregate(
+            total_ingresos=Count('id', filter=Q(tipo='ingreso')),
+            total_retiros=Count('id', filter=Q(tipo='salida')),
+            kg_ingresados=Sum('peso', filter=Q(tipo='ingreso')),
+            kg_retirados=Sum('peso', filter=Q(tipo='salida')),
+        )
         resumen_30_dias = {
             'total_dias': 30,
-            'total_ingresos': sum(m['ingresos'] for m in movimientos_30_dias),
-            'total_retiros': sum(m['retiros'] for m in movimientos_30_dias),
-            'total_kg_ingresados': sum(m['kg_ingresados'] for m in movimientos_30_dias),
-            'total_kg_retirados': sum(m['kg_retirados'] for m in movimientos_30_dias),
-            'promedio_ingresos_dia': round(sum(m['ingresos'] for m in movimientos_30_dias) / 30, 1),
-            'promedio_retiros_dia': round(sum(m['retiros'] for m in movimientos_30_dias) / 30, 1),
-            'periodo': 'Últimos 30 días'
+            'total_ingresos': agg_30['total_ingresos'] or 0,
+            'total_retiros': agg_30['total_retiros'] or 0,
+            'total_kg_ingresados': round(float(agg_30['kg_ingresados'] or 0), 2),
+            'total_kg_retirados': round(float(agg_30['kg_retirados'] or 0), 2),
+            'promedio_ingresos_dia': round((agg_30['total_ingresos'] or 0) / 30, 1),
+            'promedio_retiros_dia': round((agg_30['total_retiros'] or 0) / 30, 1),
+            'periodo': 'Últimos 30 días',
         }
-        
 
-        # ✅ NUEVO: Movimientos período custom
+        # Período custom
         movimientos_custom = None
         resumen_custom = None
-        
+
         if fecha_desde_str and fecha_hasta_str:
             try:
-                from datetime import datetime
-                
-                # Parsear fechas
-                fecha_desde = datetime.strptime(fecha_desde_str, '%Y-%m-%d')
-                fecha_hasta = datetime.strptime(fecha_hasta_str, '%Y-%m-%d')
-                
-                # Hacer aware (con timezone)
-                fecha_desde = timezone.make_aware(fecha_desde.replace(hour=0, minute=0, second=0))
-                fecha_hasta = timezone.make_aware(fecha_hasta.replace(hour=23, minute=59, second=59))
-                
-                # Calcular días
-                diff_days = (fecha_hasta.date() - fecha_desde.date()).days + 1
-                
-                # Generar datos día por día
-                movimientos_custom = []
-                for i in range(diff_days):
-                    dia = fecha_desde + timedelta(days=i)
-                    dia_siguiente = dia + timedelta(days=1)
-                    
-                    movs = RegistroMovimiento.objects.filter(
-                        mov_plu_q, timestamp__gte=dia, timestamp__lt=dia_siguiente
-                    ).aggregate(
-                        ingresos=Count('id', filter=Q(tipo='ingreso')),
-                        retiros=Count('id', filter=Q(tipo='salida')),
-                        kg_ingresados=Sum('peso', filter=Q(tipo='ingreso')),
-                        kg_retirados=Sum('peso', filter=Q(tipo='salida'))
-                    )
-                    
-                    movimientos_custom.append({
-                        'dia': i + 1,
-                        'fecha': dia.strftime('%d/%m'),
-                        'fecha_completa': dia.strftime('%Y-%m-%d'),
-                        'ingresos': movs['ingresos'] or 0,
-                        'retiros': movs['retiros'] or 0,
-                        'kg_ingresados': float(movs['kg_ingresados'] or 0),
-                        'kg_retirados': float(movs['kg_retirados'] or 0),
-                        'es_hoy': dia.date() == hoy.date()
-                    })
-                
-                # Resumen del período custom
+                from datetime import datetime as _dt
+                fd = timezone.make_aware(_dt.strptime(fecha_desde_str, '%Y-%m-%d').replace(hour=0, minute=0, second=0))
+                fh = timezone.make_aware(_dt.strptime(fecha_hasta_str, '%Y-%m-%d').replace(hour=23, minute=59, second=59))
+                movimientos_custom = _calcular_movimientos_grafico(fd, fh, mov_plu_q)
+
+                agg_c = RegistroMovimiento.objects.filter(
+                    mov_plu_q, timestamp__gte=fd, timestamp__lte=fh
+                ).aggregate(
+                    total_ingresos=Count('id', filter=Q(tipo='ingreso')),
+                    total_retiros=Count('id', filter=Q(tipo='salida')),
+                    kg_ingresados=Sum('peso', filter=Q(tipo='ingreso')),
+                    kg_retirados=Sum('peso', filter=Q(tipo='salida')),
+                )
+                diff_days = (fh.date() - fd.date()).days + 1
                 resumen_custom = {
                     'total_dias': diff_days,
-                    'total_ingresos': sum(m['ingresos'] for m in movimientos_custom),
-                    'total_retiros': sum(m['retiros'] for m in movimientos_custom),
-                    'total_kg_ingresados': sum(m['kg_ingresados'] for m in movimientos_custom),
-                    'total_kg_retirados': sum(m['kg_retirados'] for m in movimientos_custom),
-                    'periodo': f'{fecha_desde_str} a {fecha_hasta_str}'
+                    'total_ingresos': agg_c['total_ingresos'] or 0,
+                    'total_retiros': agg_c['total_retiros'] or 0,
+                    'total_kg_ingresados': round(float(agg_c['kg_ingresados'] or 0), 2),
+                    'total_kg_retirados': round(float(agg_c['kg_retirados'] or 0), 2),
+                    'periodo': f'{fecha_desde_str} a {fecha_hasta_str}',
                 }
-                
             except Exception as e:
                 print(f"Error procesando fechas custom: {e}")
 

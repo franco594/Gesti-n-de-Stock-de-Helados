@@ -2381,6 +2381,22 @@ const CONFIG = {
     }
 };
 
+// Paleta fija para líneas por boca de salida
+const BOCA_COLORS = [
+    { border: '#2563eb', bg: 'rgba(37,99,235,0.07)' },
+    { border: '#d97706', bg: 'rgba(217,119,6,0.07)' },
+    { border: '#7c3aed', bg: 'rgba(124,58,237,0.07)' },
+    { border: '#0891b2', bg: 'rgba(8,145,178,0.07)' },
+    { border: '#be185d', bg: 'rgba(190,24,93,0.07)' },
+    { border: '#059669', bg: 'rgba(5,150,105,0.07)' },
+    { border: '#9333ea', bg: 'rgba(147,51,234,0.07)' },
+    { border: '#b45309', bg: 'rgba(180,83,9,0.07)' },
+];
+
+function _fmtKg(n) {
+    return Number(n).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 // Categoría activa para filtrar el dashboard
 let currentCategoria = 'helado';
 
@@ -2565,105 +2581,120 @@ function actualizarGraficos() {
 }
 
 /**
- * GRÁFICO DE MOVIMIENTOS (con selector de período)
+ * Construye el gráfico de movimientos con datos en el nuevo formato por boca.
  */
-function crearGraficoMovimientos() {
+function _buildGraficoMovimientos(datos, titulo) {
     const ctx = document.getElementById('chartMovimientos');
-    if (!ctx) return;
-    
-    const periodoSelector = document.getElementById('periodo-selector');
-    const periodo = periodoSelector ? periodoSelector.value : '7dias';
-    
-    let labels, dataIngresos, dataRetiros, tooltipData, titulo;
-    
-    if (periodo === 'custom' && dashboardData.movimientos_custom) {
-        // Datos personalizados
-        labels = dashboardData.movimientos_custom.map(m => m.fecha);
-        dataIngresos = dashboardData.movimientos_custom.map(m => m.ingresos);
-        dataRetiros = dashboardData.movimientos_custom.map(m => m.retiros);
-        tooltipData = dashboardData.movimientos_custom;
-        titulo = 'Movimientos - Período Personalizado';
-    } else if (periodo === '30dias' && dashboardData.movimientos_30_dias) {
-        // Últimos 30 días
-        labels = dashboardData.movimientos_30_dias.map(m => m.fecha);
-        dataIngresos = dashboardData.movimientos_30_dias.map(m => m.ingresos);
-        dataRetiros = dashboardData.movimientos_30_dias.map(m => m.retiros);
-        tooltipData = dashboardData.movimientos_30_dias;
-        titulo = 'Movimientos de los Últimos 30 Días';
-    } else {
-        // Últimos 7 días (por defecto)
-        labels = dashboardData.movimientos_7_dias.map(m => m.fecha);
-        dataIngresos = dashboardData.movimientos_7_dias.map(m => m.ingresos);
-        dataRetiros = dashboardData.movimientos_7_dias.map(m => m.retiros);
-        tooltipData = dashboardData.movimientos_7_dias;
-        titulo = 'Movimientos Últimos 7 Días';
+    if (!ctx || !datos) return;
+    if (chartMovimientos) chartMovimientos.destroy();
+
+    const modo = document.getElementById('modo-kg')?.value || 'neto';
+    const kgKey = modo === 'bruto' ? 'kg_bruto' : 'kg_neto';
+
+    const datasets = [];
+    let bocaIdx = 0;
+
+    for (const [nombre, serie] of Object.entries(datos.por_boca || {})) {
+        const esEliminado = nombre.toLowerCase() === 'eliminado';
+        const color = esEliminado
+            ? { border: '#9ca3af', bg: 'rgba(156,163,175,0.05)' }
+            : BOCA_COLORS[bocaIdx % BOCA_COLORS.length];
+        if (!esEliminado) bocaIdx++;
+        datasets.push({
+            label: nombre,
+            data: serie.map(p => p[kgKey]),
+            _serieData: serie,
+            borderColor: color.border,
+            backgroundColor: color.bg,
+            tension: 0.3,
+            fill: false,
+            borderWidth: 2,
+            hidden: esEliminado,
+            pointRadius: serie.length > 60 ? 0 : 3,
+        });
     }
-    
-    // Destruir gráfico anterior
-    if (chartMovimientos) {
-        chartMovimientos.destroy();
-    }
-    
+
+    // Total retiros (línea punteada roja)
+    const totRet = datos.total_retiros || [];
+    datasets.push({
+        label: 'Total retiros',
+        data: totRet.map(p => p[kgKey]),
+        _serieData: totRet,
+        borderColor: '#dc2626',
+        backgroundColor: 'rgba(220,38,38,0.05)',
+        tension: 0.3,
+        fill: false,
+        borderWidth: 2,
+        borderDash: [6, 3],
+        pointRadius: totRet.length > 60 ? 0 : 3,
+    });
+
+    // Ingresos (línea verde)
+    const ing = datos.ingresos || [];
+    datasets.push({
+        label: 'Ingresos',
+        data: ing.map(p => p.kg),
+        _serieData: ing,
+        borderColor: '#16a34a',
+        backgroundColor: 'rgba(22,163,74,0.07)',
+        tension: 0.3,
+        fill: false,
+        borderWidth: 2,
+        pointRadius: ing.length > 60 ? 0 : 3,
+    });
+
     chartMovimientos = new Chart(ctx, {
         type: 'line',
-        data: {
-            labels: labels,
-            datasets: [
-                {
-                    label: 'Ingresos',
-                    data: dataIngresos,
-                    borderColor: CONFIG.CHART_COLORS.ingreso,
-                    backgroundColor: CONFIG.CHART_COLORS.ingresoLight,
-                    tension: 0.4,
-                    fill: true,
-                    borderWidth: 2
-                },
-                {
-                    label: 'Retiros',
-                    data: dataRetiros,
-                    borderColor: CONFIG.CHART_COLORS.retiro,
-                    backgroundColor: CONFIG.CHART_COLORS.retiroLight,
-                    tension: 0.4,
-                    fill: true,
-                    borderWidth: 2
-                }
-            ]
-        },
+        data: { labels: datos.labels || [], datasets },
         options: {
             responsive: true,
             maintainAspectRatio: true,
             plugins: {
-                legend: {
-                    display: true,
-                    position: 'top'
-                },
-                title: {
-                    display: true,
-                    text: titulo
-                },
+                legend: { display: true, position: 'top' },
+                title: { display: true, text: titulo },
                 tooltip: {
                     callbacks: {
-                        afterLabel: function(context) {
-                            const index = context.dataIndex;
-                            const kg = context.dataset.label === 'Ingresos' 
-                                ? tooltipData[index].kg_ingresados
-                                : tooltipData[index].kg_retirados;
-                            return `${toNumber(kg).toFixed(2)} kg`;
+                        label(context) {
+                            const ds = context.dataset;
+                            const i = context.dataIndex;
+                            const meta = ds._serieData?.[i];
+                            const kg = context.parsed.y;
+                            const baldes = meta?.baldes;
+                            const kgStr = _fmtKg(kg);
+                            return baldes != null
+                                ? `${ds.label}: ${kgStr} kg (${baldes} baldes)`
+                                : `${ds.label}: ${kgStr} kg`;
                         }
                     }
                 }
             },
             scales: {
                 y: {
-                    beginAtZero: true,
-                    ticks: {
-                        stepSize: 1,
-                        precision: 0
-                    }
+                    title: { display: true, text: 'kg' },
+                    ticks: { callback: v => _fmtKg(v) + ' kg' },
                 }
             }
         }
     });
+}
+
+/**
+ * GRÁFICO DE MOVIMIENTOS — despacha al builder según el período activo.
+ */
+function crearGraficoMovimientos() {
+    const periodo = document.getElementById('periodo-selector')?.value || '7dias';
+    let datos, titulo;
+    if (periodo === 'custom' && dashboardData.movimientos_custom) {
+        datos = dashboardData.movimientos_custom;
+        titulo = 'Movimientos — Período personalizado';
+    } else if (periodo === '30dias' && dashboardData.movimientos_30_dias) {
+        datos = dashboardData.movimientos_30_dias;
+        titulo = 'Movimientos — Últimos 30 días';
+    } else {
+        datos = dashboardData.movimientos_7_dias;
+        titulo = 'Movimientos — Últimos 7 días';
+    }
+    _buildGraficoMovimientos(datos, titulo);
 }
 
 // Exportar funciones
@@ -3145,116 +3176,12 @@ async function cargarDashboardCustom(desde, hasta) {
 }
 
 /**
- * ACTUALIZAR GRÁFICO DE MOVIMIENTOS
- * Soporta: 7 días, 30 días, y período personalizado
+ * ACTUALIZAR GRÁFICO DE MOVIMIENTOS — alias de crearGraficoMovimientos.
+ * Se llama desde cargarDashboardCustom y el toggle de modo kg.
  */
 function actualizarGraficoMovimientos() {
-    const ctx = document.getElementById('chartMovimientos');
-    if (!ctx) {
-        console.warn('⚠️ Canvas chartMovimientos no encontrado');
-        return;
-    }
-    
-    // Obtener período seleccionado
-    const periodoSelector = document.getElementById('periodo-selector');
-    const periodo = periodoSelector ? periodoSelector.value : '7dias';
-    
-    let labels, dataIngresos, dataRetiros, tooltipData, titulo;
-    
-    // Determinar qué datos usar según el período
-    if (periodo === 'custom' && dashboardData.movimientos_custom) {
-        // Datos personalizados
-        labels = dashboardData.movimientos_custom.map(m => m.fecha);
-        dataIngresos = dashboardData.movimientos_custom.map(m => m.ingresos);
-        dataRetiros = dashboardData.movimientos_custom.map(m => m.retiros);
-        tooltipData = dashboardData.movimientos_custom;
-        titulo = 'Movimientos - Período Personalizado';
-        
-    } else if (periodo === '30dias' && dashboardData.movimientos_30_dias) {
-        // Últimos 30 días
-        labels = dashboardData.movimientos_30_dias.map(m => m.fecha);
-        dataIngresos = dashboardData.movimientos_30_dias.map(m => m.ingresos);
-        dataRetiros = dashboardData.movimientos_30_dias.map(m => m.retiros);
-        tooltipData = dashboardData.movimientos_30_dias;
-        titulo = 'Movimientos de los Últimos 30 Días';
-
-    } else {
-        // Últimos 7 días (por defecto)
-        labels = dashboardData.movimientos_7_dias.map(m => m.fecha);
-        dataIngresos = dashboardData.movimientos_7_dias.map(m => m.ingresos);
-        dataRetiros = dashboardData.movimientos_7_dias.map(m => m.retiros);
-        tooltipData = dashboardData.movimientos_7_dias;
-        titulo = 'Movimientos Últimos 7 Días';
-    }
-    
-    // Destruir gráfico anterior si existe
-    if (chartMovimientos) {
-        chartMovimientos.destroy();
-    }
-    
-    // Crear nuevo gráfico
-    chartMovimientos = new Chart(ctx, {
-        type: 'line',
-        data: {
-            labels: labels,
-            datasets: [
-                {
-                    label: 'Ingresos',
-                    data: dataIngresos,
-                    borderColor: CONFIG.CHART_COLORS.ingreso,
-                    backgroundColor: CONFIG.CHART_COLORS.ingresoLight,
-                    tension: 0.4,
-                    fill: true,
-                    borderWidth: 2
-                },
-                {
-                    label: 'Retiros',
-                    data: dataRetiros,
-                    borderColor: CONFIG.CHART_COLORS.retiro,
-                    backgroundColor: CONFIG.CHART_COLORS.retiroLight,
-                    tension: 0.4,
-                    fill: true,
-                    borderWidth: 2
-                }
-            ]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: true,
-            plugins: {
-                legend: {
-                    display: true,
-                    position: 'top'
-                },
-                title: {
-                    display: true,
-                    text: titulo
-                },
-                tooltip: {
-                    callbacks: {
-                        afterLabel: function(context) {
-                            const index = context.dataIndex;
-                            const kg = context.dataset.label === 'Ingresos' 
-                                ? tooltipData[index].kg_ingresados
-                                : tooltipData[index].kg_retirados;
-                            return `${toNumber(kg).toFixed(2)} kg`;
-                        }
-                    }
-                }
-            },
-            scales: {
-                y: {
-                    beginAtZero: true,
-                    ticks: {
-                        stepSize: 1,
-                        precision: 0
-                    }
-                }
-            }
-        }
-    });
-    
-    // Actualizar resumen según el período
+    crearGraficoMovimientos();
+    const periodo = document.getElementById('periodo-selector')?.value || '7dias';
     actualizarResumenSegunPeriodo(periodo);
 }
 
