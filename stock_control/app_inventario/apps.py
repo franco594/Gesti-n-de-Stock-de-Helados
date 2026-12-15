@@ -33,7 +33,7 @@ class AppInventarioConfig(AppConfig):
                             CREATE INDEX IF NOT EXISTS stockbalde_is_activo_idx
                             ON app_inventario_stockbalde(is_activo);
                         """)
-                        print("✅ Columna is_activo agregada")
+                        print("[DB] Columna is_activo agregada.")
             except Exception:
                 pass  # la DB aún no está creada (migraciones iniciales)
         
@@ -61,9 +61,9 @@ class AppInventarioConfig(AppConfig):
                 try:
                     from app_inventario.utils.scheduler import iniciar_tareas_periodicas
                     iniciar_tareas_periodicas()
-                    print("✅ Scheduler diario inicializado (23:59).")
+                    print("[Scheduler] Scheduler diario inicializado (04:00).")
                 except Exception as e:
-                    print(f"⚠️ No se pudo iniciar el scheduler: {e}")
+                    print(f"[Scheduler] No se pudo iniciar: {e}")
             
             threading.Timer(3.0, _iniciar_scheduler_delayed).start()
             _scheduler_started = True

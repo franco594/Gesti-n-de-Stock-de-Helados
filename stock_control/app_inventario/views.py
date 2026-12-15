@@ -45,6 +45,9 @@ from .models import (
     ConfiguracionSistema, OperacionIdempotente, SecuenciaGrupo,
 )
 
+import threading as _threading
+_secuencia_lock = _threading.Lock()
+
 _CONFIG_DEFAULTS = {
     'precio_cat1':                  '12500',
     'precio_cat2':                  '13500',
@@ -428,36 +431,21 @@ def _reservar_grupo_id() -> int:
     """
     Reserva atómicamente el siguiente grupo_id usando SecuenciaGrupo.
 
-    Reemplaza el patrón MAX(grupo_id)+1 que sufre race conditions cuando dos
-    operaciones concurrentes leen el mismo MAX antes de que alguna escriba.
-
-    Usa F("ultimo_valor") + 1 dentro de transaction.atomic() para garantizar
-    que el incremento es atómico. En SQLite, el lock exclusivo de archivo
-    serializa las escrituras. Si el lock está tomado, reintenta hasta 5 veces
-    con backoff exponencial.
-
-    Puede llamarse tanto dentro de un atomic() exterior (crea savepoint)
-    como de forma autónoma.
+    Usa _secuencia_lock para serializar el acceso entre threads del mismo
+    proceso, evitando que dos threads choquen en SQLite simultáneamente.
+    El F("ultimo_valor") + 1 dentro de transaction.atomic() garantiza
+    atomicidad a nivel de base de datos.
     """
-    import time as _time
-    from django.db import OperationalError as _OE
-    for _attempt in range(5):
-        try:
-            with transaction.atomic():
-                SecuenciaGrupo.objects.get_or_create(
-                    nombre="grupo_id",
-                    defaults={"ultimo_valor": 0},
-                )
-                SecuenciaGrupo.objects.filter(nombre="grupo_id").update(
-                    ultimo_valor=F("ultimo_valor") + 1
-                )
-                return SecuenciaGrupo.objects.get(nombre="grupo_id").ultimo_valor
-        except Exception as _exc:
-            if "locked" in str(_exc).lower() and _attempt < 4:
-                _time.sleep(0.05 * (2 ** _attempt))
-                continue
-            raise
-    raise RuntimeError("No se pudo reservar grupo_id tras 5 intentos")
+    with _secuencia_lock:
+        with transaction.atomic():
+            SecuenciaGrupo.objects.get_or_create(
+                nombre="grupo_id",
+                defaults={"ultimo_valor": 0},
+            )
+            SecuenciaGrupo.objects.filter(nombre="grupo_id").update(
+                ultimo_valor=F("ultimo_valor") + 1
+            )
+            return SecuenciaGrupo.objects.get(nombre="grupo_id").ultimo_valor
 
 
 def _reservar_grupos(n: int = 1) -> list:
@@ -468,25 +456,17 @@ def _reservar_grupos(n: int = 1) -> list:
     Uso típico: devolución con retiro encadenado necesita 2 IDs.
     No usar nuevo_grupo_id + 1 fuera de este helper.
     """
-    import time as _time
-    for _attempt in range(5):
-        try:
-            with transaction.atomic():
-                SecuenciaGrupo.objects.get_or_create(
-                    nombre="grupo_id",
-                    defaults={"ultimo_valor": 0},
-                )
-                SecuenciaGrupo.objects.filter(nombre="grupo_id").update(
-                    ultimo_valor=F("ultimo_valor") + n
-                )
-                ultimo = SecuenciaGrupo.objects.get(nombre="grupo_id").ultimo_valor
-                return list(range(ultimo - n + 1, ultimo + 1))
-        except Exception as _exc:
-            if "locked" in str(_exc).lower() and _attempt < 4:
-                _time.sleep(0.05 * (2 ** _attempt))
-                continue
-            raise
-    raise RuntimeError(f"No se pudo reservar {n} grupo_ids tras 5 intentos")
+    with _secuencia_lock:
+        with transaction.atomic():
+            SecuenciaGrupo.objects.get_or_create(
+                nombre="grupo_id",
+                defaults={"ultimo_valor": 0},
+            )
+            SecuenciaGrupo.objects.filter(nombre="grupo_id").update(
+                ultimo_valor=F("ultimo_valor") + n
+            )
+            ultimo = SecuenciaGrupo.objects.get(nombre="grupo_id").ultimo_valor
+            return list(range(ultimo - n + 1, ultimo + 1))
 def _actualizar_total_grupo(grupo_id, tipo, origen=None, destino_nombre=None):
     agg = (RegistroMovimiento.objects
            .filter(grupo_id=grupo_id)

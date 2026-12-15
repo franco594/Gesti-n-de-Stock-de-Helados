@@ -23,4 +23,4 @@ def iniciar_tareas_periodicas():
     )
 
     scheduler.start()
-    print("🕒 Scheduler iniciado: 'reporte_stock_diario_359' programado a las 3:59.")
+    print("[Scheduler] 'reporte_stock_diario_359' iniciado (04:00 Buenos Aires).")
