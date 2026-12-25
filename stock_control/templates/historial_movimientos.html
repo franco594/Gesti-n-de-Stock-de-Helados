@@ -285,7 +285,7 @@
                         <input type="hidden" name="export" value="xlsx">
                         <button type="submit" class="btn-secondary">Exportar Excel</button>
                     </form>
-                    <button type="button" class="btn-primary" onclick="abrirResumenRetiros()">Resumen de costos</button>
+                    <button type="button" class="btn-secondary" onclick="abrirResumenRetiros()">Resumen de costos</button>
                 </div>
                 
                 <div class="table-container">
@@ -421,10 +421,12 @@
     <!-- Modal Resumen de Costos -->
     <div id="resumenModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="resumen-modal-title">
         <div class="modal-content resumen-modal-content">
-            <span class="close" role="button" aria-label="Cerrar" onclick="cerrarResumenRetiros()">&times;</span>
             <div class="resumen-modal-header">
                 <h2 id="resumen-modal-title">Resumen de retiros</h2>
-                <button type="button" class="btn-primary" onclick="imprimirResumen()">Imprimir</button>
+                <div class="resumen-modal-actions">
+                    <button type="button" class="btn-primary" onclick="imprimirResumen()">Imprimir</button>
+                    <button type="button" class="resumen-close-btn" aria-label="Cerrar" onclick="cerrarResumenRetiros()">&times;</button>
+                </div>
             </div>
             <div id="resumenBody">
                 <div id="resumenLoading" class="ticket-loading">Cargando...</div>
