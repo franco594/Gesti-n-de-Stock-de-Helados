@@ -263,10 +263,10 @@
             <!-- Resumen de Retiros -->
             <details class="summary-box" {% if request.GET.expand_ret %}open{% endif %}>
                 <summary>
-                    <span class="summary-title">📤 Resumen de Retiros por PLU</span>
+                    <span class="summary-title">Resumen de Retiros por PLU</span>
                     <span class="summary-badge">{{ totales_plus.total_baldes_retirados }} baldes · {{ totales_plus.total_kg_neto|floatformat:2 }} kg neto</span>
                 </summary>
-                
+
                 <div class="summary-actions">
                     <form method="get" class="form-inline">
                         {% for key, value in filtros.items %}
@@ -277,14 +277,15 @@
                             <option value="kg_asc" {% if filtros.orden == 'kg_asc' %}selected{% endif %}>Kilos ↑</option>
                         </select>
                     </form>
-                    
+
                     <form method="get" class="form-inline">
                         {% for key, value in filtros.items %}
                             {% if value %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}
                         {% endfor %}
                         <input type="hidden" name="export" value="xlsx">
-                        <button type="submit" class="btn-primary">⬇️ Exportar Excel</button>
+                        <button type="submit" class="btn-secondary">Exportar Excel</button>
                     </form>
+                    <button type="button" class="btn-primary" onclick="abrirResumenRetiros()">Resumen de costos</button>
                 </div>
                 
                 <div class="table-container">
@@ -413,6 +414,41 @@
             <div class="confirm-buttons">
                 <button id="confirmCancel" class="btn-secondary" onclick="cerrarConfirmacion()">Cancelar</button>
                 <button id="confirmDelete" class="btn-danger">Eliminar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Resumen de Costos -->
+    <div id="resumenModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="resumen-modal-title">
+        <div class="modal-content resumen-modal-content">
+            <span class="close" role="button" aria-label="Cerrar" onclick="cerrarResumenRetiros()">&times;</span>
+            <div class="resumen-modal-header">
+                <h2 id="resumen-modal-title">Resumen de retiros</h2>
+                <button type="button" class="btn-primary" onclick="imprimirResumen()">Imprimir</button>
+            </div>
+            <div id="resumenBody">
+                <div id="resumenLoading" class="ticket-loading">Cargando...</div>
+                <div id="resumenContenido" style="display:none">
+                    <p class="resumen-aviso">Los costos se calculan con los precios vigentes al momento de consulta.</p>
+                    <div class="table-container">
+                        <table class="data-table" id="resumenTabla">
+                            <thead>
+                                <tr>
+                                    <th>N° Comp.</th>
+                                    <th>Fecha</th>
+                                    <th>Destino</th>
+                                    <th>Baldes</th>
+                                    <th class="text-right">Kg</th>
+                                    <th class="text-right">Costo</th>
+                                </tr>
+                            </thead>
+                            <tbody id="resumenFilas"></tbody>
+                            <tfoot>
+                                <tr class="totals-row" id="resumenTotales"></tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -717,6 +753,85 @@
         function cerrarTicketPreview() {
             _cerrarModalDetalle(document.getElementById('ticketModal'));
         }
+
+        // ── Resumen de costos ──────────────────────────────────────
+        function abrirResumenRetiros() {
+            const modal = document.getElementById('resumenModal');
+            document.getElementById('resumenLoading').style.display = 'block';
+            document.getElementById('resumenContenido').style.display = 'none';
+            _abrirModalDetalle(modal);
+
+            const params = new URLSearchParams(window.location.search);
+            const qs = ['desde','hasta','local','gusto']
+                .map(k => params.has(k) ? `${k}=${encodeURIComponent(params.get(k))}` : '')
+                .filter(Boolean).join('&');
+
+            fetch(`/api/resumen_retiros/${qs ? '?' + qs : ''}`)
+                .then(r => r.json())
+                .then(data => {
+                    document.getElementById('resumenLoading').style.display = 'none';
+                    document.getElementById('resumenContenido').style.display = 'block';
+
+                    const fmt = n => Number(n).toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2});
+                    const fmtKg = n => Number(n).toLocaleString('es-AR', {minimumFractionDigits:3, maximumFractionDigits:3});
+
+                    const tbody = document.getElementById('resumenFilas');
+                    tbody.innerHTML = data.grupos.map(g => `
+                        <tr>
+                            <td class="text-mono">#${g.nro}</td>
+                            <td>${g.fecha}</td>
+                            <td>${g.destino}</td>
+                            <td class="text-right">${g.baldes}</td>
+                            <td class="text-right">${fmtKg(g.kg)}</td>
+                            <td class="text-right">$&nbsp;${fmt(g.costo)}</td>
+                        </tr>`).join('');
+
+                    document.getElementById('resumenTotales').innerHTML = `
+                        <th colspan="3">TOTAL — ${data.cantidad} comprobante${data.cantidad !== 1 ? 's' : ''}</th>
+                        <th></th>
+                        <th class="text-right">${fmtKg(data.total_kg)} kg</th>
+                        <th class="text-right">$ ${fmt(data.total_costo)}</th>`;
+                })
+                .catch(() => {
+                    document.getElementById('resumenLoading').style.display = 'none';
+                    document.getElementById('resumenContenido').style.display = 'block';
+                    document.getElementById('resumenFilas').innerHTML =
+                        '<tr><td colspan="6">Error al cargar el resumen.</td></tr>';
+                });
+        }
+
+        function cerrarResumenRetiros() {
+            _cerrarModalDetalle(document.getElementById('resumenModal'));
+        }
+
+        function imprimirResumen() {
+            const tabla = document.getElementById('resumenTabla');
+            if (!tabla) return;
+            const titulo = 'Resumen de retiros';
+            const aviso = document.querySelector('.resumen-aviso')?.textContent || '';
+            const w = window.open('', '_blank', 'width=900,height=700');
+            w.document.write(`<!DOCTYPE html><html lang="es"><head>
+                <meta charset="utf-8"><title>${titulo}</title>
+                <style>
+                    body { font-family: sans-serif; font-size: 12px; padding: 20px; color: #111; }
+                    h2 { margin: 0 0 4px; font-size: 16px; }
+                    p.aviso { font-size: 11px; color: #666; margin: 0 0 12px; }
+                    table { width: 100%; border-collapse: collapse; }
+                    th, td { padding: 5px 8px; text-align: left; border-bottom: 1px solid #ddd; }
+                    th { background: #f4f4f4; font-weight: 600; }
+                    .text-right { text-align: right; }
+                    .text-mono { font-family: monospace; }
+                    tfoot tr th { background: #e8e8e8; font-weight: 700; }
+                    @media print { body { padding: 0; } }
+                </style></head><body>
+                <h2>${titulo}</h2>
+                <p class="aviso">${aviso}</p>
+                ${tabla.outerHTML}
+                <script>window.onload=()=>{window.print();}<\/script>
+            </body></html>`);
+            w.document.close();
+        }
+        // ── fin Resumen de costos ──────────────────────────────────
 
         document.getElementById("confirmDelete").addEventListener("click", function() {
             if (!movimientoAEliminar) return;

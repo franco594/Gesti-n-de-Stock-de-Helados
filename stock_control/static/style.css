@@ -4164,3 +4164,40 @@ input.dev-card-peso-input.modificado {
     margin: 0;
     color: #1a1a1a;
 }
+
+/* ============================================
+   MODAL RESUMEN DE COSTOS
+   ============================================ */
+.resumen-modal-content {
+    max-width: 820px;
+    width: 95%;
+}
+
+.resumen-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.resumen-modal-header h2 {
+    margin: 0;
+    font-size: 1.1rem;
+}
+
+.resumen-aviso {
+    font-size: 0.8rem;
+    color: var(--color-text-muted);
+    margin-bottom: 12px;
+    font-style: italic;
+}
+
+.text-mono {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 0.85rem;
+}
+
+.text-right {
+    text-align: right !important;
+}

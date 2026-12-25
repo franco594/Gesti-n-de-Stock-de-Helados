@@ -3712,6 +3712,102 @@ def api_ticket_preview(request, grupo_id):
     return JsonResponse({'texto': texto, 'es_ingreso': False, 'tipo': grupo.tipo})
 
 
+def api_resumen_retiros(request):
+    """
+    GET: Devuelve la lista de comprobantes de retiro con costo calculado a precios vigentes.
+    Acepta los mismos filtros que historial_movimientos: desde, hasta, local, gusto.
+    Responde JSON: { grupos, total_kg, total_costo, cantidad }.
+    """
+    if request.method != 'GET':
+        return JsonResponse({'error': 'Método no permitido'}, status=405)
+
+    from app_inventario.services.printing import precio_para_boca, _get_precios, _get_categorias
+    from decimal import Decimal
+    import pytz as _pytz
+
+    TZ_AR = _pytz.timezone('America/Argentina/Buenos_Aires')
+
+    desde_str = (request.GET.get('desde') or '').strip()
+    hasta_str = (request.GET.get('hasta') or '').strip()
+    local     = (request.GET.get('local') or '').strip()
+    gusto     = (request.GET.get('gusto') or '').strip()
+
+    dt_desde = _parse_dt_local(desde_str, is_end=False)
+    dt_hasta = _parse_dt_local(hasta_str, is_end=True)
+
+    qs = (GrupoMovimiento.objects
+          .filter(tipo__in=['salida', 'retiro'])
+          .select_related('destino'))
+
+    if dt_desde:
+        qs = qs.filter(fecha__gte=dt_desde)
+    if dt_hasta:
+        qs = qs.filter(fecha__lte=dt_hasta)
+    if local:
+        qs = qs.filter(destino__nombre__icontains=local)
+    if gusto:
+        ids_con_gusto = (RegistroMovimiento.objects
+            .filter(tipo__in=['salida', 'retiro'], producto__nombre__icontains=gusto)
+            .values_list('grupo_id', flat=True).distinct())
+        qs = qs.filter(grupo_id__in=ids_con_gusto)
+
+    qs = qs.order_by('grupo_id')
+    grupos = list(qs)
+
+    if not grupos:
+        return JsonResponse({'grupos': [], 'total_kg': 0.0, 'total_costo': 0.0, 'cantidad': 0})
+
+    grupo_ids = [g.grupo_id for g in grupos]
+
+    all_items = (RegistroMovimiento.objects
+                 .filter(grupo_id__in=grupo_ids, tipo__in=['salida', 'retiro'])
+                 .select_related('producto'))
+
+    items_by_grupo = {}
+    for item in all_items:
+        items_by_grupo.setdefault(item.grupo_id, []).append(item)
+
+    precios    = _get_precios()
+    categorias = _get_categorias()
+
+    grupos_data = []
+    total_kg    = Decimal('0')
+    total_costo = Decimal('0')
+
+    for grupo in grupos:
+        items = items_by_grupo.get(grupo.grupo_id, [])
+        kg_grupo    = Decimal('0')
+        costo_grupo = Decimal('0')
+
+        for item in items:
+            nombre = item.producto.nombre if item.producto else ''
+            plu    = str(item.producto.plu or '') if item.producto else ''
+            precio = precio_para_boca(grupo.destino, nombre, plu, precios, categorias)
+            kg     = item.peso or Decimal('0')
+            kg_grupo    += kg
+            costo_grupo += kg * precio
+
+        total_kg    += kg_grupo
+        total_costo += costo_grupo
+
+        fecha_local = grupo.fecha.astimezone(TZ_AR) if grupo.fecha else None
+        grupos_data.append({
+            'nro':     grupo.grupo_id,
+            'fecha':   fecha_local.strftime('%d/%m/%Y %H:%M') if fecha_local else '',
+            'destino': grupo.destino.nombre if grupo.destino else '—',
+            'baldes':  len(items),
+            'kg':      round(float(kg_grupo), 3),
+            'costo':   round(float(costo_grupo), 2),
+        })
+
+    return JsonResponse({
+        'grupos':      grupos_data,
+        'total_kg':    round(float(total_kg), 3),
+        'total_costo': round(float(total_costo), 2),
+        'cantidad':    len(grupos_data),
+    })
+
+
 @csrf_exempt
 def api_config_categorias(request):
     """GET: lista de productos activos (PLU 1-98) con su categoría asignada.
