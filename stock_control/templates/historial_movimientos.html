@@ -57,7 +57,7 @@
                 
                 <div class="filter-group full-width">
                     <label class="checkbox-label">
-                        <input type="checkbox" id="solo_activos" name="solo_activos" value="1" {% if filtros.solo_activos %}checked{% endif %}>
+                        <input type="checkbox" id="solo_activos" name="solo_activos" value="1" style="margin-top: 0px;"  {% if filtros.solo_activos %}checked{% endif %}>
                         <span>Solo baldes activos</span>
                     </label>
                 </div>
@@ -65,6 +65,8 @@
                 <div class="filter-group full-width filter-shortcuts">
                     <p class="filter-group-label">Acceso rápido</p>
                     <div class="shortcuts-row">
+                        <button type="button" class="btn-secondary" onclick="aplicarHoy()">Hoy</button>
+                        <button type="button" class="btn-secondary" onclick="aplicarUltimos7()">Últimos 7 días</button>
                         <button type="button" class="btn-secondary" onclick="aplicarMes('actual')">Mes actual</button>
                         <button type="button" class="btn-secondary" onclick="aplicarMes('anterior')">Mes anterior</button>
                     </div>
@@ -77,13 +79,26 @@
             </form>
         </section>
 
+        <!-- Chips de filtros activos -->
+        {% if filtros.desde or filtros.hasta or filtros.local or filtros.tipo or filtros.gusto or filtros.codigo %}
+        <div class="filter-chips">
+            {% if filtros.desde %}<span class="filter-chip">Desde: {{ filtros.desde|slice:":10" }}<button type="button" onclick="quitarFiltro('desde')" aria-label="Quitar filtro">&times;</button></span>{% endif %}
+            {% if filtros.hasta %}<span class="filter-chip">Hasta: {{ filtros.hasta|slice:":10" }}<button type="button" onclick="quitarFiltro('hasta')" aria-label="Quitar filtro">&times;</button></span>{% endif %}
+            {% if filtros.local %}<span class="filter-chip">Local: {{ filtros.local }}<button type="button" onclick="quitarFiltro('local')" aria-label="Quitar filtro">&times;</button></span>{% endif %}
+            {% if filtros.tipo %}<span class="filter-chip">Tipo: {% if filtros.tipo == 'ingreso' %}Ingreso{% elif filtros.tipo == 'devolucion' %}Re-ingreso{% else %}Retiro{% endif %}<button type="button" onclick="quitarFiltro('tipo')" aria-label="Quitar filtro">&times;</button></span>{% endif %}
+            {% if filtros.gusto %}<span class="filter-chip">Producto: {{ filtros.gusto }}<button type="button" onclick="quitarFiltro('gusto')" aria-label="Quitar filtro">&times;</button></span>{% endif %}
+            {% if filtros.codigo %}<span class="filter-chip">Código: {{ filtros.codigo }}<button type="button" onclick="quitarFiltro('codigo')" aria-label="Quitar filtro">&times;</button></span>{% endif %}
+            <button type="button" class="filter-chip-clear" onclick="limpiarFiltros()">Limpiar todo</button>
+        </div>
+        {% endif %}
+
         <!-- Resumen de la Página -->
         <section class="summary-section">
             <div class="summary-card">
                 <div class="summary-icon">📦</div>
                 <div class="summary-content">
                     <h3>Movimientos</h3>
-                    <p class="summary-value">{{ movimientos|length }}</p>
+                    <p class="summary-value">{{ movimientos.paginator.count }}</p>
                 </div>
             </div>
             
@@ -239,19 +254,19 @@
             {% if movimientos.has_other_pages %}
             <div class="pagination">
                 {% if movimientos.has_previous %}
-                    <button onclick="cargarPagina('{{ movimientos.previous_page_number }}')" class="btn-page">
-                        ← Anterior
-                    </button>
+                    <button onclick="cargarPagina('{{ movimientos.previous_page_number }}')" class="btn-page btn-page-nav" aria-label="Página anterior">←</button>
                 {% endif %}
-                
-                <span class="page-info">
-                    Página {{ movimientos.number }} de {{ movimientos.paginator.num_pages }}
-                </span>
-                
+                {% for p in page_range_compact %}
+                    {% if p == "..." %}
+                        <span class="page-ellipsis">…</span>
+                    {% elif p == movimientos.number %}
+                        <button class="btn-page btn-page-active" disabled aria-current="page">{{ p }}</button>
+                    {% else %}
+                        <button onclick="cargarPagina('{{ p }}')" class="btn-page">{{ p }}</button>
+                    {% endif %}
+                {% endfor %}
                 {% if movimientos.has_next %}
-                    <button onclick="cargarPagina('{{ movimientos.next_page_number }}')" class="btn-page">
-                        Siguiente →
-                    </button>
+                    <button onclick="cargarPagina('{{ movimientos.next_page_number }}')" class="btn-page btn-page-nav" aria-label="Página siguiente">→</button>
                 {% endif %}
             </div>
             {% endif %}
@@ -261,7 +276,7 @@
         {% if modo == "historial" and totales_plus %}
         <section class="summary-tables">
             <!-- Resumen de Retiros -->
-            <details class="summary-box" {% if request.GET.expand_ret %}open{% endif %}>
+            <details class="summary-box" {% if request.GET.expand_ret or filtros.desde or filtros.hasta or filtros.local or filtros.tipo or filtros.gusto or filtros.codigo %}open{% endif %}>
                 <summary>
                     <span class="summary-title">Resumen de Retiros por PLU</span>
                     <span class="summary-badge">{{ totales_plus.total_baldes_retirados }} baldes · {{ totales_plus.total_kg_neto|floatformat:2 }} kg neto</span>
@@ -330,7 +345,7 @@
             </details>
 
             <!-- Resumen de Ingresos -->
-            <details class="summary-box" {% if request.GET.expand_ing %}open{% endif %}>
+            <details class="summary-box" {% if request.GET.expand_ing or filtros.desde or filtros.hasta or filtros.local or filtros.tipo or filtros.gusto or filtros.codigo %}open{% endif %}>
                 <summary>
                     <span class="summary-title">📥 Resumen de Ingresos por PLU</span>
                     <span class="summary-badge">{{ totales_plus_ing.total_baldes_ingresados }} baldes · {{ totales_plus_ing.total_kg_ingresados|floatformat:2 }} kg</span>
@@ -476,10 +491,40 @@
         // Scripts del historial
         let movimientoAEliminar = null;
 
+        function _fmtLocal(d) {
+            return d.getFullYear() + '-' +
+                String(d.getMonth() + 1).padStart(2, '0') + '-' +
+                String(d.getDate()).padStart(2, '0') + 'T' +
+                String(d.getHours()).padStart(2, '0') + ':' +
+                String(d.getMinutes()).padStart(2, '0');
+        }
+
+        function aplicarHoy() {
+            const hoy = new Date();
+            document.getElementById('desde').value = _fmtLocal(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 0, 0));
+            document.getElementById('hasta').value  = _fmtLocal(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 23, 59));
+            document.getElementById('filtrosForm').submit();
+        }
+
+        function aplicarUltimos7() {
+            const hoy = new Date();
+            document.getElementById('desde').value = _fmtLocal(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 6, 0, 0));
+            document.getElementById('hasta').value  = _fmtLocal(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 23, 59));
+            document.getElementById('filtrosForm').submit();
+        }
+
+        function quitarFiltro(campo) {
+            const el = document.getElementById(campo);
+            if (el) {
+                if (el.type === 'checkbox') el.checked = false;
+                else el.value = '';
+            }
+            document.getElementById('filtrosForm').submit();
+        }
+
         function aplicarMes(cual) {
             const hoy = new Date();
             let desde, hasta;
-
             if (cual === 'actual') {
                 desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1, 0, 0);
                 hasta  = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0, 23, 59);
@@ -487,16 +532,8 @@
                 desde = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1, 0, 0);
                 hasta  = new Date(hoy.getFullYear(), hoy.getMonth(), 0, 23, 59);
             }
-
-            const fmt = d =>
-                d.getFullYear() + '-' +
-                String(d.getMonth() + 1).padStart(2, '0') + '-' +
-                String(d.getDate()).padStart(2, '0') + 'T' +
-                String(d.getHours()).padStart(2, '0') + ':' +
-                String(d.getMinutes()).padStart(2, '0');
-
-            document.getElementById('desde').value = fmt(desde);
-            document.getElementById('hasta').value  = fmt(hasta);
+            document.getElementById('desde').value = _fmtLocal(desde);
+            document.getElementById('hasta').value  = _fmtLocal(hasta);
             document.getElementById('filtrosForm').submit();
         }
 

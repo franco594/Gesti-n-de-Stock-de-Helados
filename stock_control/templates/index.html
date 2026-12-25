@@ -20,56 +20,36 @@
     </script>
     
 </head>
-<body class="page-transition">
-    <header>
-        <button class="menu-btn" id="menu-btn" onclick="openMenu()" aria-label="Menú">☰</button>
-        <div id="app-version-badge" onclick="checkForUpdate()" title="Buscar actualizaciones">v{{ APP_VERSION }}</div>
-        <div id="nav-icons-bar">
-        <a href="{% url 'historial_movimientos' %}" class="btn-icon"  title="Movimientos" aria-label="Movimientos">
-            📋
-        </a>
-        <a href="{% url 'dashboard' %}" class="btn-icon" title="Dashboard" aria-label="Dashboard">
-            📊
-        </a>
-        <a href="{% url 'conciliacion' %}" class="btn-icon" title="Conciliación" aria-label="Conciliación">
-            🧮
-        </a>
-        </div>
-        
-        <div class="sidebar" id="sidebar">
-            <a href="{% url 'dashboard' %}">
-                <button class="sidebar-btn">Dashboard</button>
-            </a>
-            <a href="{% url 'historial_movimientos' %}"><button id="historial-btn">Movimientos</button></a>
-            <a href="{% url 'conciliacion' %}"><button class="sidebar-btn">Conciliación</button></a>
-            <a href="{% url 'config_precios' %}"><button class="sidebar-btn">⚙️ Precios</button></a>
-            <button class="sidebar-btn" onclick="abrirModalStock()">Stock</button>
-            <button class="sidebar-btn" onclick="abrirModalCrearBoca('ingresar')">Origen</button>
-            <button class="sidebar-btn" onclick="abrirModalCrearBoca('retirar')">Salidas</button>
-            <button class="sidebar-btn" onclick="abrirAdminProductos()">Administrar PLU</button>
-            <a href="{% url 'exportar_productos_excel' %}">
-                <button class="sidebar-btn">Exportar productos</button>
-            </a>
-            <input type="file" id="archivoExcel" name="archivo" accept=".xlsx" class="input-file-hidden">
-            <button type="button" id="botonCargarExcel">Productos</button>
-            <a href="{% url 'descargar_backup' %}"><button class="sidebar-btn">Exportar BD</button></a>
-            <form id="formImportarBackup" enctype="multipart/form-data">
-                <input type="file" id="archivoBackup" name="archivo" accept=".sqlite3" class="input-file-hidden">
-                <button type="button" class="sidebar-btn" onclick="document.getElementById('archivoBackup').click();">Importar BD</button>
-            </form>
-            <form id="formReiniciarBd">
-                <button type="button" class="sidebar-btn" onclick="reiniciarStock()">Reiniciar BD</button>
-            </form>
+<body class="page-transition" style="padding-top: 40px;">
+    {% include "_nav.html" with page_title="Gestión de Stock" active_page="index" %}
 
-            <button id="installBtn" hidden>📲 Instalar App</button>
-        </div>
-
-        <!-- Overlay -->
-    <div id="overlay" onclick="closeMenu()"></div>
-    </header>
-    <div class="header">
-        <h1>Gestión de Stock</h1>
+    <div class="sidebar" id="sidebar">
+        <a href="{% url 'dashboard' %}">
+            <button class="sidebar-btn">Dashboard</button>
+        </a>
+        <a href="{% url 'historial_movimientos' %}"><button id="historial-btn">Movimientos</button></a>
+        <a href="{% url 'conciliacion' %}"><button class="sidebar-btn">Conciliación</button></a>
+        <a href="{% url 'config_precios' %}"><button class="sidebar-btn">⚙️ Precios</button></a>
+        <button class="sidebar-btn" onclick="abrirModalStock()">Stock</button>
+        <button class="sidebar-btn" onclick="abrirModalCrearBoca('ingresar')">Origen</button>
+        <button class="sidebar-btn" onclick="abrirModalCrearBoca('retirar')">Salidas</button>
+        <button class="sidebar-btn" onclick="abrirAdminProductos()">Administrar PLU</button>
+        <a href="{% url 'exportar_productos_excel' %}">
+            <button class="sidebar-btn">Exportar productos</button>
+        </a>
+        <input type="file" id="archivoExcel" name="archivo" accept=".xlsx" class="input-file-hidden">
+        <button type="button" id="botonCargarExcel">Productos</button>
+        <a href="{% url 'descargar_backup' %}"><button class="sidebar-btn">Exportar BD</button></a>
+        <form id="formImportarBackup" enctype="multipart/form-data">
+            <input type="file" id="archivoBackup" name="archivo" accept=".sqlite3" class="input-file-hidden">
+            <button type="button" class="sidebar-btn" onclick="document.getElementById('archivoBackup').click();">Importar BD</button>
+        </form>
+        <form id="formReiniciarBd">
+            <button type="button" class="sidebar-btn" onclick="reiniciarStock()">Reiniciar BD</button>
+        </form>
+        <button id="installBtn" hidden>📲 Instalar App</button>
     </div>
+    <div id="overlay" onclick="closeMenu()"></div>
     
     <div class="menu">
         <div class="menu-btn">
@@ -83,22 +63,36 @@
     </div>
 
     <div class="totales">
-        <p><strong>Helados:</strong> <span id="bHelado">{{ cats.helado.baldes }}</span> baldes — <span id="kHelado">{{ cats.helado.kilos }}</span> kg</p>
-        <p><strong>Barras y Tortas:</strong> <span id="bBarraTorta">{{ cats.barra_torta.baldes }}</span> unidades — <span id="kBarraTorta">{{ cats.barra_torta.kilos }}</span> kg</p>
-        <p><strong>Gastronómicos:</strong> <span id="bGastronomico">{{ cats.gastronomico.baldes }}</span> baldes — <span id="kGastronomico">{{ cats.gastronomico.kilos }}</span> kg</p>
-        <button id="btn-imprimir-stock" type="button" onclick="imprimirStockTotal()">
-            Imprimir stock
-        </button>
-        <div class="toggle-stock-wrapper">
+        <div class="kpi-row">
+            <div class="kpi-card kpi-primary">
+                <div class="kpi-content">
+                    <p class="kpi-title">Helados</p>
+                    <p class="kpi-value" id="bHelado">{{ cats.helado.baldes }}</p>
+                    <p class="kpi-label">baldes · <span id="kHelado">{{ cats.helado.kilos }}</span> kg</p>
+                </div>
+            </div>
+            <div class="kpi-card kpi-warning">
+                <div class="kpi-content">
+                    <p class="kpi-title">Barras y Tortas</p>
+                    <p class="kpi-value" id="bBarraTorta">{{ cats.barra_torta.baldes }}</p>
+                    <p class="kpi-label">unidades · <span id="kBarraTorta">{{ cats.barra_torta.kilos }}</span> kg</p>
+                </div>
+            </div>
+            <div class="kpi-card kpi-info">
+                <div class="kpi-content">
+                    <p class="kpi-title">Gastronómicos</p>
+                    <p class="kpi-value" id="bGastronomico">{{ cats.gastronomico.baldes }}</p>
+                    <p class="kpi-label">baldes · <span id="kGastronomico">{{ cats.gastronomico.kilos }}</span> kg</p>
+                </div>
+            </div>
+        </div>
+        <div class="totales-actions">
+            <button id="btn-imprimir-stock" type="button" onclick="imprimirStockTotal()">Imprimir stock</button>
             <button id="btn-toggle-stock" aria-label="Ver/ocultar detalle de stock" onclick="toggleStockDetalle()" title="Ver / ocultar detalle de stock">▼</button>
         </div>
     </div>
-    
-</div>
-    
-        
-    </div>
-<!--  
+
+<!--
     <div class="menu-form">
         <div class="menu-form-bar">
             <form action="{% url 'buscar_detallado' %}" method="POST" style="margin-bottom: 20px;" >

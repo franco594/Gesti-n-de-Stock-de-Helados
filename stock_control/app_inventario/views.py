@@ -827,6 +827,24 @@ def _parse_dt_local(s: str | None, is_end: bool = False):
     return None
 
 
+def _paginar_rango(paginator, numero_pagina, ventana=2):
+    """Genera lista compacta: números de página e '...' para omitidos."""
+    total = paginator.num_pages
+    visibles = set()
+    visibles.add(1)
+    visibles.add(total)
+    for i in range(max(1, numero_pagina - ventana), min(total, numero_pagina + ventana) + 1):
+        visibles.add(i)
+    resultado = []
+    anterior = None
+    for p in sorted(visibles):
+        if anterior is not None and p - anterior > 1:
+            resultado.append("...")
+        resultado.append(p)
+        anterior = p
+    return resultado
+
+
 def historial_movimientos(request):
     """
     Historial + modo activos.
@@ -889,6 +907,7 @@ def historial_movimientos(request):
             {
                 "modo": "activos",
                 "movimientos": activos_page,
+                "page_range_compact": _paginar_rango(paginator, activos_page.number),
                 "filtros": {
                     "desde": desde_str,
                     "hasta": hasta_str,
@@ -1113,6 +1132,7 @@ def historial_movimientos(request):
         {
             "modo": "historial",
             "movimientos": movimientos_page,
+            "page_range_compact": _paginar_rango(paginator, movimientos_page.number),
             "filtros": {
                 "desde": desde_str,
                 "hasta": hasta_str,
