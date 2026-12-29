@@ -55,6 +55,9 @@ from app_inventario.views import (
 
     # Categorías editables
     api_config_categorias,
+
+    # Conteo físico
+    conteo_fisico, api_conteo_comparar,
 )
 
 urlpatterns = [
@@ -145,4 +148,8 @@ urlpatterns = [
     path('api/ticket_preview/<int:grupo_id>/', api_ticket_preview, name='api_ticket_preview'),
     path('api/resumen_retiros/', api_resumen_retiros, name='api_resumen_retiros'),
     path('api/config/categorias/', api_config_categorias, name='api_config_categorias'),
+
+    # Conteo físico
+    path('conteo/', conteo_fisico, name='conteo_fisico'),
+    path('api/conteo/comparar/', api_conteo_comparar, name='api_conteo_comparar'),
 ]

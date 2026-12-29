@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Conteo Físico — Stock</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'style.css' %}">
+    <link rel="stylesheet" href="{% static 'conteo.css' %}">
+</head>
+<body>
+
+{% include "_nav.html" with page_title="Conteo Físico" active_page="conteo_fisico" APP_VERSION=APP_VERSION %}
+
+{% csrf_token %}
+
+<div class="conteo-wrapper">
+
+    <!-- ── Sección de escaneo ─────────────────────────── -->
+    <section id="seccion-escaneo">
+
+        <!-- Banner LAN (solo visible desde la PC) -->
+        <div class="conteo-ip-banner" id="ip-banner" hidden>
+            <div class="ip-banner-text">
+                <span>Desde el celular (misma red WiFi), escaneá el QR o abrí:</span>
+                <strong>{{ conteo_url }}</strong>
+            </div>
+            <img src="{{ qr_data_url }}" alt="QR para acceder desde el celular" class="conteo-qr">
+        </div>
+
+        <!-- Visor de cámara -->
+        <div class="scan-viewfinder" id="video-container" hidden>
+            <video id="video" autoplay playsinline muted></video>
+            <div class="scan-reticle"></div>
+            <div class="scan-status" id="scan-status">Apuntá al código de barras</div>
+        </div>
+
+        <!-- Acciones de cámara -->
+        <div class="scan-camera-actions">
+            <button class="btn-primary btn-full" id="btn-iniciar-camara" onclick="iniciarCamara()">
+                Activar cámara
+            </button>
+            <button class="btn-secondary btn-full" id="btn-detener-camara" onclick="detenerCamara()" hidden>
+                Detener cámara
+            </button>
+        </div>
+
+        <!-- Entrada manual -->
+        <div class="manual-row">
+            <input
+                type="text"
+                id="input-manual"
+                inputmode="numeric"
+                autocomplete="off"
+                placeholder="Código de barras (13 dígitos)"
+                maxlength="13"
+                class="manual-input"
+            >
+            <button class="btn-secondary" onclick="agregarManual()">+</button>
+        </div>
+        <p class="manual-hint">También podés escribir el código manualmente o pegar desde otra app.</p>
+
+        <!-- Contador y lista -->
+        <div class="scan-counter-row">
+            <span class="scan-counter-label">Baldes escaneados:</span>
+            <span class="scan-counter-badge" id="total-escaneados">0</span>
+        </div>
+
+        <div class="scanned-list" id="lista-escaneados">
+            <p class="scan-empty">Ningún balde escaneado todavía.</p>
+        </div>
+
+        <!-- Acciones principales -->
+        <div class="scan-main-actions">
+            <button class="btn-secondary" onclick="limpiarTodo()">Limpiar todo</button>
+            <button class="btn-primary" id="btn-comparar" onclick="compararConSistema()">
+                Comparar con sistema
+            </button>
+        </div>
+    </section>
+
+    <!-- ── Sección de resultados ──────────────────────── -->
+    <section id="seccion-resultados" hidden>
+
+        <button class="btn-secondary btn-volver" onclick="volverAEscaneo()">← Seguir escaneando</button>
+
+        <div class="diff-resumen-global">
+            <div class="diff-stat">
+                <span class="diff-stat-num" id="resumen-escaneados">0</span>
+                <span class="diff-stat-label">escaneados</span>
+            </div>
+            <div class="diff-stat-sep">vs</div>
+            <div class="diff-stat">
+                <span class="diff-stat-num" id="resumen-sistema">0</span>
+                <span class="diff-stat-label">en sistema</span>
+            </div>
+        </div>
+
+        <p class="diff-scope-note">Comparación parcial: solo los <strong id="n-plus-evaluados">0</strong> PLU escaneados.</p>
+
+        <div class="diff-badges-row">
+            <div class="diff-badge diff-badge-danger">
+                <span id="n-faltantes">0</span>
+                <small>faltantes</small>
+            </div>
+            <div class="diff-badge diff-badge-warning">
+                <span id="n-sobrantes">0</span>
+                <small>sobrantes</small>
+            </div>
+            <div class="diff-badge diff-badge-ok">
+                <span id="n-ok">0</span>
+                <small>coinciden</small>
+            </div>
+        </div>
+
+        <!-- Faltantes -->
+        <div class="diff-section" id="seccion-faltantes" hidden>
+            <h3 class="diff-heading diff-heading-danger">Faltantes en cámara</h3>
+            <p class="diff-section-desc">Están en el sistema pero no fueron escaneados (o hay menos que los registrados).</p>
+            <div class="diff-table-wrapper">
+                <table class="diff-table">
+                    <thead>
+                        <tr><th>PLU</th><th>Producto</th><th class="num">Sistema</th><th class="num">Escaneado</th><th class="num">Dif.</th></tr>
+                    </thead>
+                    <tbody id="tabla-faltantes"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Sobrantes -->
+        <div class="diff-section" id="seccion-sobrantes" hidden>
+            <h3 class="diff-heading diff-heading-warning">Sobrantes físicos</h3>
+            <p class="diff-section-desc">Fueron escaneados más veces de lo que el sistema registra como activos.</p>
+            <div class="diff-table-wrapper">
+                <table class="diff-table">
+                    <thead>
+                        <tr><th>PLU</th><th>Producto</th><th class="num">Sistema</th><th class="num">Escaneado</th><th class="num">Dif.</th></tr>
+                    </thead>
+                    <tbody id="tabla-sobrantes"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- OK -->
+        <details class="diff-section diff-section-ok" id="seccion-ok">
+            <summary class="diff-heading diff-heading-ok">
+                Coinciden — <span id="n-ok-label">0</span> registros
+            </summary>
+            <div class="diff-table-wrapper">
+                <table class="diff-table">
+                    <thead>
+                        <tr><th>PLU</th><th>Producto</th><th class="num">Sistema</th><th class="num">Escaneado</th></tr>
+                    </thead>
+                    <tbody id="tabla-ok"></tbody>
+                </table>
+            </div>
+        </details>
+
+        <!-- Desconocidos -->
+        <div class="diff-section" id="seccion-desconocidos" hidden>
+            <h3 class="diff-heading diff-heading-warning">Códigos no reconocidos</h3>
+            <p class="diff-section-desc">Códigos escaneados que no corresponden al formato del sistema.</p>
+            <ul id="lista-desconocidos" class="diff-desconocidos-list"></ul>
+        </div>
+
+    </section>
+
+</div>
+
+<!-- Toast de notificaciones -->
+<div class="conteo-toast" id="toast" role="alert" aria-live="assertive"></div>
+
+<script>
+const PRODUCTOS = {{ productos_json|safe }};
+const PLU_MAP = Object.fromEntries(PRODUCTOS.map(p => [p.plu, p.nombre]));
+
+// Map<codigo_barras, {codigo_barras, plu, nombre, peso, cantidad}>
+const escaneados = new Map();
+
+let scanActive = false;
+let scanStream = null;
+let lastCode = null;
+let lastCodeTime = 0;
+const COOLDOWN_MS = 2000;
+
+// ── Mostrar banner si se accede desde localhost ──────────
+if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+    document.getElementById('ip-banner').removeAttribute('hidden');
+}
+
+// ── EAN-13 parsing ───────────────────────────────────────
+function parsearEAN13(raw) {
+    raw = (raw || '').trim();
+    if (raw.length !== 13) return { error: `El código debe tener 13 dígitos (tiene ${raw.length})` };
+    if (raw[0] !== '2') return { error: `Código '${raw}' no corresponde al sistema (debe empezar con 2)` };
+    const plu = raw.substring(2, 5);
+    const peso = parseFloat(raw[8] + '.' + raw.substring(9, 12));
+    const nombre = PLU_MAP[plu];
+    if (!nombre) return { error: `PLU ${plu} no encontrado en el sistema` };
+    return { codigo_barras: raw, plu, nombre, peso };
+}
+
+// ── Agregar ítem a la lista ──────────────────────────────
+function agregarItem(parsed) {
+    if (escaneados.has(parsed.codigo_barras)) {
+        escaneados.get(parsed.codigo_barras).cantidad++;
+    } else {
+        escaneados.set(parsed.codigo_barras, { ...parsed, cantidad: 1 });
+    }
+    vibrarBeep();
+    renderLista();
+}
+
+// ── Cámara ───────────────────────────────────────────────
+async function iniciarCamara() {
+    if (!('BarcodeDetector' in window)) {
+        showToast('Este navegador no soporta escaneo automático. Usá el modo manual.', 'warning');
+        document.getElementById('input-manual').focus();
+        return;
+    }
+
+    try {
+        scanStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+
+        const video = document.getElementById('video');
+        video.srcObject = scanStream;
+        await video.play();
+
+        const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128'] });
+        scanActive = true;
+
+        document.getElementById('btn-iniciar-camara').hidden = true;
+        document.getElementById('btn-detener-camara').hidden = false;
+        document.getElementById('video-container').hidden = false;
+
+        async function loop() {
+            if (!scanActive) return;
+            try {
+                const codes = await detector.detect(video);
+                if (codes.length > 0) {
+                    const raw = codes[0].rawValue;
+                    const now = Date.now();
+                    if (raw !== lastCode || now - lastCodeTime > COOLDOWN_MS) {
+                        lastCode = raw;
+                        lastCodeTime = now;
+                        const parsed = parsearEAN13(raw);
+                        if (parsed.error) {
+                            showToast(parsed.error, 'warning');
+                        } else {
+                            agregarItem(parsed);
+                        }
+                    }
+                }
+            } catch {}
+            requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+
+    } catch (err) {
+        showToast('No se pudo acceder a la cámara: ' + err.message, 'error');
+    }
+}
+
+function detenerCamara() {
+    scanActive = false;
+    if (scanStream) {
+        scanStream.getTracks().forEach(t => t.stop());
+        scanStream = null;
+    }
+    const video = document.getElementById('video');
+    video.srcObject = null;
+    document.getElementById('btn-iniciar-camara').hidden = false;
+    document.getElementById('btn-detener-camara').hidden = true;
+    document.getElementById('video-container').hidden = true;
+}
+
+// ── Entrada manual ───────────────────────────────────────
+const inputManual = document.getElementById('input-manual');
+inputManual.addEventListener('keydown', e => { if (e.key === 'Enter') agregarManual(); });
+inputManual.addEventListener('input', () => {
+    if (inputManual.value.length === 13) agregarManual();
+});
+
+function agregarManual() {
+    const code = inputManual.value.trim();
+    if (!code) return;
+    const parsed = parsearEAN13(code);
+    if (parsed.error) {
+        showToast(parsed.error, 'error');
+        return;
+    }
+    agregarItem(parsed);
+    inputManual.value = '';
+    inputManual.focus();
+}
+
+// ── Render de lista ──────────────────────────────────────
+function renderLista() {
+    const container = document.getElementById('lista-escaneados');
+    const badge = document.getElementById('total-escaneados');
+
+    let total = 0;
+    const rows = [];
+
+    for (const [code, item] of escaneados) {
+        total += item.cantidad;
+        rows.push(`
+        <div class="scanned-item">
+            <div class="scanned-info">
+                <strong>${item.nombre}</strong>
+                <span class="scanned-meta">${item.peso.toFixed(3)} kg &middot; PLU ${item.plu}</span>
+            </div>
+            <div class="scanned-controls">
+                <button class="btn-qty" onclick="ajustar('${code}', -1)">&#8722;</button>
+                <span class="qty-num">${item.cantidad}</span>
+                <button class="btn-qty" onclick="ajustar('${code}', 1)">+</button>
+                <button class="btn-remove" onclick="quitar('${code}')" aria-label="Quitar">&times;</button>
+            </div>
+        </div>`);
+    }
+
+    container.innerHTML = rows.length
+        ? rows.join('')
+        : '<p class="scan-empty">Ningún balde escaneado todavía.</p>';
+    badge.textContent = total;
+}
+
+function ajustar(code, delta) {
+    if (!escaneados.has(code)) return;
+    const item = escaneados.get(code);
+    item.cantidad = Math.max(0, item.cantidad + delta);
+    if (item.cantidad === 0) escaneados.delete(code);
+    renderLista();
+}
+
+function quitar(code) {
+    escaneados.delete(code);
+    renderLista();
+}
+
+function limpiarTodo() {
+    if (escaneados.size === 0) return;
+    if (!confirm('¿Limpiar todos los baldes escaneados?')) return;
+    escaneados.clear();
+    renderLista();
+}
+
+// ── Comparar ─────────────────────────────────────────────
+async function compararConSistema() {
+    if (escaneados.size === 0) {
+        showToast('No hay baldes escaneados para comparar.', 'warning');
+        return;
+    }
+
+    const payload = { escaneados: [] };
+    for (const [code, item] of escaneados) {
+        for (let i = 0; i < item.cantidad; i++) {
+            payload.escaneados.push({ codigo_barras: code });
+        }
+    }
+
+    const btn = document.getElementById('btn-comparar');
+    btn.disabled = true;
+    btn.textContent = 'Comparando...';
+
+    try {
+        const resp = await fetch('/api/conteo/comparar/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value,
+            },
+            body: JSON.stringify(payload),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        mostrarResultados(data);
+    } catch (err) {
+        showToast('Error al comparar: ' + err.message, 'error');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Comparar con sistema';
+    }
+}
+
+// ── Resultados ───────────────────────────────────────────
+function mostrarResultados(data) {
+    document.getElementById('seccion-escaneo').hidden = true;
+    document.getElementById('seccion-resultados').hidden = false;
+
+    document.getElementById('resumen-escaneados').textContent = data.total_escaneados;
+    document.getElementById('resumen-sistema').textContent = data.total_sistema;
+    document.getElementById('n-faltantes').textContent = data.faltantes.length;
+    document.getElementById('n-sobrantes').textContent = data.sobrantes.length;
+    document.getElementById('n-ok').textContent = data.ok.length;
+    document.getElementById('n-ok-label').textContent = data.ok.length;
+    document.getElementById('n-plus-evaluados').textContent = data.plus_evaluados;
+
+    renderTablaFaltSobr('tabla-faltantes', data.faltantes, 'faltante');
+    renderTablaFaltSobr('tabla-sobrantes', data.sobrantes, 'sobrante');
+    renderTablaOk('tabla-ok', data.ok);
+
+    document.getElementById('seccion-faltantes').hidden = data.faltantes.length === 0;
+    document.getElementById('seccion-sobrantes').hidden = data.sobrantes.length === 0;
+
+    // Desconocidos (códigos fuera de formato)
+    if (data.desconocidos && data.desconocidos.length > 0) {
+        document.getElementById('seccion-desconocidos').hidden = false;
+        document.getElementById('lista-desconocidos').innerHTML = data.desconocidos
+            .map(cb => `<li><code>${cb}</code></li>`)
+            .join('');
+    } else {
+        document.getElementById('seccion-desconocidos').hidden = true;
+    }
+}
+
+function renderTablaFaltSobr(tbodyId, rows, tipo) {
+    const cls = tipo === 'faltante' ? 'row-faltante' : 'row-sobrante';
+    document.getElementById(tbodyId).innerHTML = rows.map(r => {
+        const diff = r.diferencia > 0 ? `+${r.diferencia}` : `${r.diferencia}`;
+        return `<tr class="${cls}">
+            <td>${r.plu}</td>
+            <td>${r.nombre}</td>
+            <td class="num">${r.qty_sistema}</td>
+            <td class="num">${r.qty_escaneado}</td>
+            <td class="num diff-num">${diff}</td>
+        </tr>`;
+    }).join('');
+}
+
+function renderTablaOk(tbodyId, rows) {
+    document.getElementById(tbodyId).innerHTML = rows.map(r =>
+        `<tr class="row-ok">
+            <td>${r.plu}</td>
+            <td>${r.nombre}</td>
+            <td class="num">${r.qty_sistema}</td>
+            <td class="num">${r.qty_escaneado}</td>
+        </tr>`
+    ).join('');
+}
+
+function volverAEscaneo() {
+    document.getElementById('seccion-resultados').hidden = true;
+    document.getElementById('seccion-escaneo').hidden = false;
+}
+
+// ── Utilidades ───────────────────────────────────────────
+function vibrarBeep() {
+    if ('vibrate' in navigator) navigator.vibrate(50);
+    try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.value = 1200;
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.08);
+    } catch {}
+}
+
+function showToast(msg, type) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = `conteo-toast conteo-toast-${type || 'info'} conteo-toast-visible`;
+    clearTimeout(t._tid);
+    t._tid = setTimeout(() => t.classList.remove('conteo-toast-visible'), 3500);
+}
+</script>
+</body>
+</html>

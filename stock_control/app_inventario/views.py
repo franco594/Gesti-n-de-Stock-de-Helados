@@ -3886,3 +3886,151 @@ def api_config_categorias(request):
         return JsonResponse({'success': True, 'message': 'Categorías guardadas correctamente'})
 
     return JsonResponse({'error': 'Método no permitido'}, status=405)
+
+
+# =========================================================
+# Conteo físico de cámara de frío
+# =========================================================
+
+def _generar_qr_base64(url: str) -> str:
+    import qrcode as _qrcode
+    import base64 as _b64
+    from io import BytesIO as _BytesIO
+    qr = _qrcode.QRCode(
+        version=None,
+        error_correction=_qrcode.constants.ERROR_CORRECT_L,
+        box_size=6,
+        border=4,
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="black", back_color="white")
+    buf = _BytesIO()
+    img.save(buf, format='PNG')
+    buf.seek(0)
+    return 'data:image/png;base64,' + _b64.b64encode(buf.read()).decode()
+
+
+def conteo_fisico(request):
+    import socket as _socket
+
+    productos = list(
+        ProductoFijo.objects.filter(is_activo=True)
+        .values('plu', 'nombre')
+        .order_by('nombre')
+    )
+
+    stock_por_plu = list(
+        StockBalde.objects.filter(is_activo=True)
+        .values('producto__plu', 'producto__nombre')
+        .annotate(qty=Count('id'), kg=Sum('peso'))
+        .order_by('producto__nombre')
+    )
+    for row in stock_por_plu:
+        row['kg'] = round(float(row['kg'] or 0), 2)
+
+    try:
+        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        local_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        local_ip = "127.0.0.1"
+
+    conteo_url = f"http://{local_ip}:8000/conteo/"
+    qr_data_url = _generar_qr_base64(conteo_url)
+
+    from version import APP_VERSION
+    return render(request, "conteo_fisico.html", {
+        "productos_json": json.dumps(productos),
+        "stock_por_plu": stock_por_plu,
+        "local_ip": local_ip,
+        "conteo_url": conteo_url,
+        "qr_data_url": qr_data_url,
+        "APP_VERSION": APP_VERSION,
+    })
+
+
+@csrf_exempt
+def api_conteo_comparar(request):
+    """
+    Comparación parcial: solo se evalúan los PLUs que fueron escaneados.
+    PLUs no escaneados se ignoran por completo.
+    """
+    if request.method != "POST":
+        return JsonResponse({"error": "Método no permitido"}, status=405)
+
+    try:
+        data = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "JSON inválido"}, status=400)
+
+    escaneados_raw = data.get("escaneados", [])
+
+    # Agrupar por PLU (posiciones 2-4 del EAN-13 que empieza con '2')
+    scan_por_plu = {}
+    plu_desconocido = []
+    for item in escaneados_raw:
+        cb = (item.get("codigo_barras") or "").strip()
+        if not cb:
+            continue
+        if len(cb) == 13 and cb[0] == '2':
+            plu = cb[2:5]
+            scan_por_plu[plu] = scan_por_plu.get(plu, 0) + 1
+        else:
+            plu_desconocido.append(cb)
+
+    if not scan_por_plu:
+        return JsonResponse({"error": "No hay códigos válidos para comparar"}, status=400)
+
+    # Totales en sistema solo para los PLUs escaneados
+    sys_por_plu = {}
+    for b in (StockBalde.objects
+              .filter(is_activo=True, producto__plu__in=list(scan_por_plu.keys()))
+              .select_related("producto")):
+        plu = b.producto.plu
+        if plu not in sys_por_plu:
+            sys_por_plu[plu] = {"plu": plu, "nombre": b.producto.nombre, "qty": 0, "kg": 0.0}
+        sys_por_plu[plu]["qty"] += 1
+        sys_por_plu[plu]["kg"] += float(b.peso)
+
+    for d in sys_por_plu.values():
+        d["kg"] = round(d["kg"], 3)
+
+    # Comparar solo PLUs escaneados
+    faltantes, sobrantes, ok = [], [], []
+    for plu in sorted(scan_por_plu):
+        qty_scan = scan_por_plu[plu]
+        sys_info = sys_por_plu.get(plu)
+        qty_sys = sys_info["qty"] if sys_info else 0
+        nombre = sys_info["nombre"] if sys_info else f"PLU {plu} (no encontrado)"
+        kg_sis = sys_info["kg"] if sys_info else 0.0
+
+        diferencia = qty_scan - qty_sys
+        row = {
+            "plu": plu,
+            "nombre": nombre,
+            "qty_escaneado": qty_scan,
+            "qty_sistema": qty_sys,
+            "diferencia": diferencia,
+            "kg_sistema": kg_sis,
+        }
+        if diferencia < 0:
+            faltantes.append(row)
+        elif diferencia > 0:
+            sobrantes.append(row)
+        else:
+            ok.append(row)
+
+    for lst in (faltantes, sobrantes, ok):
+        lst.sort(key=lambda x: x["nombre"])
+
+    return JsonResponse({
+        "faltantes": faltantes,
+        "sobrantes": sobrantes,
+        "ok": ok,
+        "desconocidos": plu_desconocido,
+        "total_escaneados": sum(scan_por_plu.values()),
+        "total_sistema": sum(s["qty"] for s in sys_por_plu.values()),
+        "plus_evaluados": len(scan_por_plu),
+    })

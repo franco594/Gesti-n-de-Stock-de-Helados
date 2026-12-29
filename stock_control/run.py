@@ -33,7 +33,7 @@ def main():
     
     # --- CONFIGURACIÓN DE ARGUMENTOS (PRIMERO) ---
     if es_exe and len(sys.argv) == 1:
-        sys.argv += ["runserver", "127.0.0.1:8000", "--noreload"]
+        sys.argv += ["runserver", "0.0.0.0:8000", "--noreload"]
     
     # ✅ VERIFICAR DESPUÉS DE AGREGAR ARGUMENTOS
     es_runserver = "runserver" in sys.argv

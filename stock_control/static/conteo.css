@@ -1,0 +1,484 @@
+/* ============================================
+   conteo.css — Estilos para el conteo físico
+   Mobile-first, sin dependencias externas.
+   ============================================ */
+
+/* ── Layout general ───────────────────────────── */
+.conteo-wrapper {
+    max-width: 640px;
+    margin: 24px auto;
+    padding: 0 16px 80px;
+}
+
+/* ── Banner LAN ───────────────────────────────── */
+.conteo-ip-banner {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    background: var(--color-info);
+    color: #fff;
+    padding: 14px 16px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+}
+.ip-banner-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    flex: 1;
+    min-width: 0;
+}
+.conteo-ip-banner strong {
+    font-size: 0.9rem;
+    word-break: break-all;
+}
+.conteo-qr {
+    width: 100px;
+    height: 100px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    background: #fff;
+    padding: 4px;
+    display: block;
+}
+
+/* ── Visor de cámara ──────────────────────────── */
+.scan-viewfinder {
+    position: relative;
+    width: 100%;
+    padding-top: 56%;
+    background: #111;
+    border-radius: 10px;
+    overflow: hidden;
+    margin-bottom: 12px;
+}
+.scan-viewfinder video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.scan-reticle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 60%;
+    height: 40%;
+    border: 2px solid rgba(255,255,255,0.7);
+    border-radius: 6px;
+    pointer-events: none;
+}
+.scan-reticle::before,
+.scan-reticle::after {
+    content: '';
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    border-color: var(--color-primary);
+    border-style: solid;
+}
+.scan-reticle::before {
+    top: -2px;
+    left: -2px;
+    border-width: 3px 0 0 3px;
+    border-radius: 4px 0 0 0;
+}
+.scan-reticle::after {
+    bottom: -2px;
+    right: -2px;
+    border-width: 0 3px 3px 0;
+    border-radius: 0 0 4px 0;
+}
+.scan-status {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0,0,0,0.6);
+    color: #fff;
+    font-size: 0.8rem;
+    padding: 4px 10px;
+    border-radius: 20px;
+    white-space: nowrap;
+}
+
+/* ── Botones de cámara ────────────────────────── */
+.scan-camera-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+.btn-full {
+    width: 100%;
+    padding: 14px;
+    font-size: 1rem;
+}
+
+/* ── Entrada manual ───────────────────────────── */
+.manual-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.manual-input {
+    flex: 1;
+    padding: 12px 14px;
+    font-size: 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    max-width: none;
+    width: auto;
+}
+.manual-input:focus {
+    outline: 2px solid var(--color-primary);
+    border-color: var(--color-primary);
+}
+.manual-hint {
+    font-size: 0.78rem;
+    color: var(--color-text-2);
+    margin-bottom: 16px;
+}
+
+/* ── Contador de escaneos ─────────────────────── */
+.scan-counter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.scan-counter-label {
+    font-size: 0.875rem;
+    color: var(--color-text-2);
+}
+.scan-counter-badge {
+    background: var(--color-primary);
+    color: #fff;
+    font-size: 1.1rem;
+    font-weight: 600;
+    padding: 2px 12px;
+    border-radius: 20px;
+    min-width: 36px;
+    text-align: center;
+}
+
+/* ── Lista de escaneados ──────────────────────── */
+.scanned-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+    min-height: 60px;
+}
+.scan-empty {
+    color: var(--color-text-2);
+    font-size: 0.9rem;
+    padding: 16px 0;
+    text-align: center;
+}
+.scanned-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+.scanned-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.scanned-info strong {
+    font-size: 0.9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.scanned-meta {
+    font-size: 0.78rem;
+    color: var(--color-text-2);
+}
+.scanned-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.btn-qty {
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--color-border);
+    background: var(--color-bg);
+    border-radius: 6px;
+    font-size: 1.1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    line-height: 1;
+}
+.btn-qty:hover {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+}
+.qty-num {
+    min-width: 28px;
+    text-align: center;
+    font-weight: 600;
+    font-size: 1rem;
+}
+.btn-remove {
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--color-danger);
+    background: transparent;
+    color: var(--color-danger);
+    border-radius: 6px;
+    font-size: 1.1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    line-height: 1;
+}
+.btn-remove:hover {
+    background: var(--color-danger);
+    color: #fff;
+}
+
+/* ── Acciones principales ─────────────────────── */
+.scan-main-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+}
+.scan-main-actions .btn-secondary {
+    flex: 0 0 auto;
+}
+.scan-main-actions .btn-primary {
+    flex: 1;
+}
+
+/* ── Resultados ───────────────────────────────── */
+.btn-volver {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 20px;
+}
+
+.diff-resumen-global {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    padding: 14px 20px;
+    margin-bottom: 16px;
+}
+.diff-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+}
+.diff-stat-num {
+    font-size: 1.75rem;
+    font-weight: 700;
+    color: var(--color-primary);
+    line-height: 1;
+}
+.diff-stat-label {
+    font-size: 0.75rem;
+    color: var(--color-text-2);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.diff-stat-sep {
+    font-size: 0.9rem;
+    color: var(--color-text-2);
+}
+
+.diff-scope-note {
+    font-size: 0.82rem;
+    color: var(--color-text-2);
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    background: var(--color-bg);
+    border-radius: 6px;
+    border-left: 3px solid var(--color-border);
+}
+.diff-scope-note strong {
+    color: var(--color-text);
+}
+
+.diff-badges-row {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+.diff-badge {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 8px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 1.5rem;
+    line-height: 1;
+}
+.diff-badge small {
+    font-size: 0.72rem;
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    opacity: 0.85;
+}
+.diff-badge-danger  { background: #fde8e8; color: var(--color-danger); }
+.diff-badge-warning { background: #fff4e0; color: #856404; }
+.diff-badge-ok      { background: #e6f4ea; color: var(--color-success); }
+
+/* ── Secciones de diff ────────────────────────── */
+.diff-section {
+    margin-bottom: 20px;
+}
+.diff-section-desc {
+    font-size: 0.82rem;
+    color: var(--color-text-2);
+    margin: 4px 0 10px;
+}
+.diff-heading {
+    font-size: 0.95rem;
+    font-weight: 600;
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin: 0 0 2px;
+    cursor: default;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.diff-heading-danger  { background: #fde8e8; color: var(--color-danger); }
+.diff-heading-warning { background: #fff4e0; color: #856404; }
+.diff-heading-ok      { background: #e6f4ea; color: var(--color-success); cursor: pointer; }
+.diff-section-ok > .diff-heading-ok { list-style: none; }
+
+.diff-table-wrapper {
+    overflow-x: auto;
+    border-radius: 6px;
+    border: 1px solid var(--color-border);
+}
+.diff-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+    background: var(--color-surface);
+}
+.diff-table th {
+    background: var(--color-bg);
+    padding: 8px 10px;
+    text-align: left;
+    font-weight: 600;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--color-text-2);
+    border-bottom: 1px solid var(--color-border);
+    white-space: nowrap;
+}
+.diff-table th.num,
+.diff-table td.num {
+    text-align: right;
+}
+.diff-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--color-border);
+}
+.diff-table tr:last-child td {
+    border-bottom: none;
+}
+.diff-table tr.row-faltante  { background: #fff8f8; }
+.diff-table tr.row-sobrante  { background: #fffde8; }
+.diff-table tr.row-ok        { background: #f4fdf6; }
+.diff-num {
+    font-weight: 700;
+}
+.row-faltante .diff-num  { color: var(--color-danger); }
+.row-sobrante .diff-num  { color: #856404; }
+
+.diff-desconocidos-list {
+    padding: 10px 10px 10px 24px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.diff-desconocidos-list code {
+    font-family: monospace;
+    background: var(--color-bg);
+    padding: 2px 5px;
+    border-radius: 3px;
+}
+
+/* ── Icono nav de conteo ──────────────────────── */
+.btn-icon-conteo {
+    font-size: 1.1rem;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+}
+
+/* ── Toast ────────────────────────────────────── */
+.conteo-toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: var(--color-dark);
+    color: #fff;
+    padding: 10px 20px;
+    border-radius: 24px;
+    font-size: 0.875rem;
+    white-space: nowrap;
+    max-width: 90vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    opacity: 0;
+    transition: transform 0.25s ease, opacity 0.25s ease;
+    z-index: 9999;
+}
+.conteo-toast-visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+.conteo-toast-error   { background: var(--color-danger); }
+.conteo-toast-warning { background: #856404; }
+.conteo-toast-info    { background: var(--color-primary); }
+
+/* ── Responsive desktop ───────────────────────── */
+@media (min-width: 640px) {
+    .scan-viewfinder {
+        padding-top: 40%;
+    }
+    .btn-full {
+        padding: 12px;
+    }
+}

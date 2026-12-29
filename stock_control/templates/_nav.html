@@ -26,6 +26,9 @@
             {% if active_page != "conciliacion" %}
             <a href="{% url 'conciliacion' %}" class="btn-icon" title="Conciliación" aria-label="Conciliación">🧮</a>
             {% endif %}
+            {% if active_page != "conteo_fisico" %}
+            <a href="{% url 'conteo_fisico' %}" class="btn-icon btn-icon-conteo" title="Conteo físico" aria-label="Conteo físico">≡</a>
+            {% endif %}
             {% if active_page != "index" %}
             <a href="{% url 'index' %}" class="btn-secondary">← Volver</a>
             {% endif %}
