@@ -11,7 +11,7 @@
         </div>
         <div class="header-right">
             {% if active_page == "index" %}
-            <div id="app-version-badge" onclick="checkForUpdate()" title="Buscar actualizaciones">v{{ APP_VERSION }}</div>
+            <div id="app-version-badge" onclick="checkForUpdate(true)" title="Buscar actualizaciones">v{{ APP_VERSION }}</div>
             {% endif %}
             {% if active_page == "dashboard" %}
             <button class="btn-icon" onclick="actualizarDashboard()" title="Actualizar" aria-label="Actualizar">🔄</button>

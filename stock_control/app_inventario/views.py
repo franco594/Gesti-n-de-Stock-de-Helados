@@ -3352,10 +3352,14 @@ def api_dashboard_metricas(request):
 def api_check_update(request):
     from version import APP_VERSION
     from app_inventario.updater import check_for_update
-    result = check_for_update(APP_VERSION)
-    if result:
-        return JsonResponse({"update_available": True, **result})
-    return JsonResponse({"update_available": False, "version": APP_VERSION})
+    # force=True cuando el usuario hace click (GET con ?force=1) para saltear la caché
+    force = request.GET.get("force") in ("1", "true")
+    result = check_for_update(APP_VERSION, force=force)
+    if not result:
+        return JsonResponse({"update_available": False, "version": APP_VERSION})
+    if result.get("_error") or result.get("_no_asset"):
+        return JsonResponse({"update_available": False, "version": APP_VERSION, "_debug": result})
+    return JsonResponse({"update_available": True, **result})
 
 
 @csrf_exempt

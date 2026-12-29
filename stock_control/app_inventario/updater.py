@@ -10,6 +10,10 @@ GITHUB_REPO    = getattr(settings, "GITHUB_REPO", "franco594/Gesti-n-de-Stock-de
 GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 EXE_ASSET_NAME = getattr(settings, "UPDATE_ASSET_NAME", "StockControl.exe")
 REQUEST_TIMEOUT = 8
+CACHE_TTL_SECONDS = 3600  # 1 hora entre checks reales
+
+_cache_result = None
+_cache_time   = 0.0
 
 
 def _version_tuple(v: str):
@@ -19,11 +23,19 @@ def _version_tuple(v: str):
         return (0,)
 
 
-def check_for_update(current_version: str) -> dict | None:
+def check_for_update(current_version: str, force: bool = False) -> dict | None:
     """
     Checks GitHub Releases API. Returns dict with version/download_url/release_notes
     if a newer release exists, otherwise None. Never raises.
+    Caches the result for CACHE_TTL_SECONDS to avoid superar el rate limit de GitHub.
     """
+    import time as _time
+    global _cache_result, _cache_time
+
+    if not force and (_time.monotonic() - _cache_time) < CACHE_TTL_SECONDS:
+        return _cache_result
+
+    result = None
     try:
         req = urllib.request.Request(
             GITHUB_API_URL,
@@ -33,22 +45,30 @@ def check_for_update(current_version: str) -> dict | None:
             data = json.loads(resp.read().decode())
 
         latest_tag = data.get("tag_name", "").lstrip("v")
-        if not latest_tag:
-            return None
-
-        if _version_tuple(latest_tag) <= _version_tuple(current_version):
-            return None
-
-        for asset in data.get("assets", []):
-            if asset["name"] == EXE_ASSET_NAME:
-                return {
+        if latest_tag and _version_tuple(latest_tag) > _version_tuple(current_version):
+            for asset in data.get("assets", []):
+                if asset["name"] == EXE_ASSET_NAME:
+                    result = {
+                        "version": latest_tag,
+                        "download_url": asset["browser_download_url"],
+                        "release_notes": (data.get("body") or "").strip(),
+                    }
+                    break
+            else:
+                # Versión nueva encontrada pero sin el asset esperado
+                result = {
+                    "_no_asset": True,
                     "version": latest_tag,
-                    "download_url": asset["browser_download_url"],
-                    "release_notes": (data.get("body") or "").strip(),
+                    "asset_esperado": EXE_ASSET_NAME,
+                    "assets_encontrados": [a["name"] for a in data.get("assets", [])],
                 }
-    except Exception:
-        pass
-    return None
+    except Exception as e:
+        # No cachear errores de red — reintentar en el próximo ciclo
+        return {"_error": str(e)}
+
+    _cache_result = result
+    _cache_time   = _time.monotonic()
+    return result
 
 
 def download_and_apply_update(download_url: str) -> dict:

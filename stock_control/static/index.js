@@ -1715,10 +1715,11 @@ document.addEventListener("DOMContentLoaded", () => {
 /*******************************************
  * Auto-updater                            *
  *******************************************/
-async function checkForUpdate() {
+async function checkForUpdate(force = false) {
   try {
-    const data = await getJSON("/api/check-update/");
-    if (data.error) return; // sin conexión o servidor sin soporte — ignorar silenciosamente
+    const url = force ? "/api/check-update/?force=1" : "/api/check-update/";
+    const data = await getJSON(url);
+    if (data.error) return;
     if (data.update_available) {
       _mostrarToastActualizacion(data.version, data.download_url, data.release_notes);
     }
